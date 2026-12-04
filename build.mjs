@@ -1,4 +1,3 @@
-import { build } from 'esbuild'
 import { existsSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { extname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -163,6 +162,7 @@ function writeNotices(results) {
 }
 
 async function buildPlugin() {
+  const { build } = await import('esbuild')
   rmSync(join(pluginRoot, 'dist'), { recursive: true, force: true })
   rmSync(join(pluginRoot, 'editor'), { recursive: true, force: true })
   const worker = await build(workerOptions())
