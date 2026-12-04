@@ -4,7 +4,14 @@ export type ConnectionErrors = Partial<Record<'name' | 'host' | 'port' | 'databa
 
 export function changeDriver(conn: ConnectionConfig, driver: DriverId): ConnectionConfig {
   const port = conn.port === DEFAULT_PORTS[conn.driver] ? DEFAULT_PORTS[driver] : conn.port
-  return { ...conn, driver, port }
+  const defaultDatabase: Partial<Record<DriverId, string>> = {
+    postgres: 'postgres', sqlserver: 'master', clickhouse: 'default'
+  }
+  const currentDefault = defaultDatabase[conn.driver]
+  const database = currentDefault !== undefined && conn.database === currentDefault
+    ? defaultDatabase[driver]
+    : conn.database
+  return { ...conn, driver, port, ...(database !== undefined ? { database } : { database: undefined }) }
 }
 
 export function validateConnection(conn: ConnectionConfig): ConnectionErrors {

@@ -36,7 +36,7 @@ export function treeIndentPx(level: number): number {
 }
 
 export function supportsMaterializedViews(driver: DriverId): boolean {
-  return driver === 'postgres' || driver === 'oracle'
+  return driver === 'postgres' || driver === 'oracle' || driver === 'clickhouse'
 }
 
 export function buildTree(connections: readonly ConnectionRoot[]): TreeNode[] {

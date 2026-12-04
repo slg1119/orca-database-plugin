@@ -35,8 +35,9 @@ export function parseOrcadb(text: string): ParseResult {
     for (const key of ['id', 'name', 'host']) {
       if (typeof connection[key] !== 'string') return fail(`${path}.${key} must be a string`)
     }
-    if (connection.driver !== 'postgres' && connection.driver !== 'mysql' && connection.driver !== 'oracle') {
-      return fail(`${path}.driver must be postgres, mysql or oracle`)
+    if (connection.driver !== 'postgres' && connection.driver !== 'mysql' && connection.driver !== 'oracle'
+        && connection.driver !== 'sqlserver' && connection.driver !== 'clickhouse') {
+      return fail(`${path}.driver must be postgres, mysql, oracle, sqlserver or clickhouse`)
     }
     if (!Number.isInteger(connection.port)) return fail(`${path}.port must be an integer`)
   }

@@ -21,6 +21,8 @@ export async function loadDriver(id: DriverId): Promise<Driver> {
       case 'postgres': module = await import('./pg.ts'); break
       case 'mysql': module = await import('./mysql.ts'); break
       case 'oracle': module = await import('./oracle.ts'); break
+      case 'sqlserver': module = await import('./sqlserver.ts'); break
+      case 'clickhouse': module = await import('./clickhouse.ts'); break
     }
     if (module.default.id !== id) throw new Error(`Driver module ${id} exported ${module.default.id}`)
     return module.default

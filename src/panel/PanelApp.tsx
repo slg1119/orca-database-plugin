@@ -26,7 +26,8 @@ function selectionStorageKey(workspaceName: string, connections: ConnectionConfi
 }
 
 function driverName(driver: ConnectionConfig['driver']): string {
-  return driver === 'postgres' ? 'PostgreSQL' : driver === 'mysql' ? 'MySQL' : 'Oracle'
+  return driver === 'postgres' ? 'PostgreSQL' : driver === 'mysql' ? 'MySQL'
+    : driver === 'oracle' ? 'Oracle' : driver === 'sqlserver' ? 'SQL Server' : 'ClickHouse'
 }
 
 export function PanelApp(): JSX.Element {
