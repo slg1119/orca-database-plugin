@@ -83,6 +83,17 @@ async function buildPlugin() {
   const editor = await build(editorOptions())
   const editorEntry = editorScript(editor, 'src/editor/main.tsx')
   writeFileSync(join(pluginRoot, 'editor/index.html'), editorHtml([editorEntry]))
+
+  const mockEntry = 'src/editor/dev/mock-orca.ts'
+  if (process.argv.includes('--dev') && existsSync(join(pluginRoot, mockEntry))) {
+    const mock = await build({
+      ...editorOptions(),
+      entryPoints: [mockEntry],
+      entryNames: 'dev-assets/mock-orca-[hash]',
+      assetNames: 'dev-assets/[name]-[hash]'
+    })
+    writeFileSync(join(pluginRoot, 'editor/dev.html'), editorHtml([editorScript(mock, mockEntry), editorEntry]))
+  }
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
