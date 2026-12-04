@@ -1467,128 +1467,140 @@ function ConnectionForm(props) {
       ] }),
       /* @__PURE__ */ a4("button", { type: "button", onClick: () => void duplicate(), disabled, children: "Duplicate" })
     ] }),
-    /* @__PURE__ */ a4("div", { class: "form-grid", children: [
-      /* @__PURE__ */ a4("label", { children: [
-        "Name",
-        /* @__PURE__ */ a4("input", { value: conn.name, disabled, onInput: (event) => updateShared({ name: value(event) }) }),
-        errors.name && /* @__PURE__ */ a4("small", { class: "field-error", children: errors.name })
-      ] }),
-      /* @__PURE__ */ a4("label", { children: [
-        "Driver",
-        /* @__PURE__ */ a4("select", { value: conn.driver, disabled, onChange: (event) => updateShared(changeDriver(conn, value(event))), children: drivers.map((driver) => /* @__PURE__ */ a4("option", { value: driver.id, children: driver.label }, driver.id)) })
-      ] }),
-      /* @__PURE__ */ a4("label", { children: [
-        "Host",
-        /* @__PURE__ */ a4("input", { value: conn.host, disabled, onInput: (event) => updateShared({ host: value(event) }) }),
-        errors.host && /* @__PURE__ */ a4("small", { class: "field-error", children: errors.host })
-      ] }),
-      /* @__PURE__ */ a4("label", { children: [
-        "Port",
-        /* @__PURE__ */ a4("input", { type: "number", min: "1", max: "65535", value: conn.port, disabled, onInput: (event) => updateShared({ port: Number(value(event)) }) }),
-        errors.port && /* @__PURE__ */ a4("small", { class: "field-error", children: errors.port })
-      ] }),
-      /* @__PURE__ */ a4("label", { children: [
-        conn.driver === "oracle" ? "Service name" : "Database",
-        /* @__PURE__ */ a4("input", { value: conn.database ?? "", disabled, onInput: (event) => updateShared({ database: value(event) || void 0 }) }),
-        errors.database && /* @__PURE__ */ a4("small", { class: "field-error", children: errors.database })
-      ] }),
-      conn.driver === "oracle" && /* @__PURE__ */ a4($, { children: [
-        /* @__PURE__ */ a4("label", { children: [
-          "Connect string",
-          /* @__PURE__ */ a4("input", { value: conn.connectString ?? "", disabled, placeholder: "host:port/service", onInput: (event) => updateShared({ connectString: value(event) || void 0 }) })
-        ] }),
-        /* @__PURE__ */ a4("label", { class: "check-label", children: [
-          /* @__PURE__ */ a4("input", { type: "checkbox", checked: Boolean(conn.oracle?.sid), disabled, onChange: (event) => updateShared({ oracle: { ...conn.oracle, sid: checked(event) } }) }),
-          " Treat service as SID"
+    /* @__PURE__ */ a4("form", { onSubmit: (event) => event.preventDefault(), children: [
+      /* @__PURE__ */ a4("section", { class: "form-section", "aria-labelledby": "shared-settings-title", children: [
+        /* @__PURE__ */ a4("h2", { id: "shared-settings-title", children: "Shared \u2014 saved in this .orcadb file" }),
+        /* @__PURE__ */ a4("div", { class: "form-grid", children: [
+          /* @__PURE__ */ a4("label", { children: [
+            "Name",
+            /* @__PURE__ */ a4("input", { value: conn.name, disabled, onInput: (event) => updateShared({ name: value(event) }) }),
+            errors.name && /* @__PURE__ */ a4("small", { class: "field-error", children: errors.name })
+          ] }),
+          /* @__PURE__ */ a4("label", { children: [
+            "Driver",
+            /* @__PURE__ */ a4("select", { value: conn.driver, disabled, onChange: (event) => updateShared(changeDriver(conn, value(event))), children: drivers.map((driver) => /* @__PURE__ */ a4("option", { value: driver.id, children: driver.label }, driver.id)) })
+          ] }),
+          /* @__PURE__ */ a4("label", { children: [
+            "Host",
+            /* @__PURE__ */ a4("input", { value: conn.host, disabled, onInput: (event) => updateShared({ host: value(event) }) }),
+            errors.host && /* @__PURE__ */ a4("small", { class: "field-error", children: errors.host })
+          ] }),
+          /* @__PURE__ */ a4("label", { children: [
+            "Port",
+            /* @__PURE__ */ a4("input", { type: "number", min: "1", max: "65535", value: conn.port, disabled, onInput: (event) => updateShared({ port: Number(value(event)) }) }),
+            errors.port && /* @__PURE__ */ a4("small", { class: "field-error", children: errors.port })
+          ] }),
+          /* @__PURE__ */ a4("label", { children: [
+            conn.driver === "oracle" ? "Service name" : "Database",
+            /* @__PURE__ */ a4("input", { value: conn.database ?? "", disabled, onInput: (event) => updateShared({ database: value(event) || void 0 }) }),
+            errors.database && /* @__PURE__ */ a4("small", { class: "field-error", children: errors.database })
+          ] }),
+          conn.driver === "oracle" && /* @__PURE__ */ a4($, { children: [
+            /* @__PURE__ */ a4("label", { children: [
+              "Connect string",
+              /* @__PURE__ */ a4("input", { value: conn.connectString ?? "", disabled, placeholder: "host:port/service", onInput: (event) => updateShared({ connectString: value(event) || void 0 }) })
+            ] }),
+            /* @__PURE__ */ a4("label", { class: "check-label", children: [
+              /* @__PURE__ */ a4("input", { type: "checkbox", checked: Boolean(conn.oracle?.sid), disabled, onChange: (event) => updateShared({ oracle: { ...conn.oracle, sid: checked(event) } }) }),
+              " Treat service as SID"
+            ] })
+          ] }),
+          /* @__PURE__ */ a4("label", { children: [
+            "Color",
+            /* @__PURE__ */ a4("select", { value: conn.color ?? "", disabled, onChange: (event) => updateShared({ color: value(event) || null }), children: [
+              /* @__PURE__ */ a4("option", { value: "", children: "None" }),
+              colors.map((color) => /* @__PURE__ */ a4("option", { value: color, children: color }, color))
+            ] })
+          ] }),
+          /* @__PURE__ */ a4("label", { class: "check-label", children: [
+            /* @__PURE__ */ a4("input", { type: "checkbox", checked: Boolean(conn.readOnly), disabled, onChange: (event) => updateShared({ readOnly: checked(event) }) }),
+            " Read only"
+          ] }),
+          /* @__PURE__ */ a4("label", { children: [
+            "TLS mode",
+            /* @__PURE__ */ a4("select", { value: conn.tls?.mode ?? "disable", disabled, onChange: (event) => updateShared({ tls: { mode: value(event) } }), children: ["disable", "require", "verify-ca", "verify-full"].map((mode) => /* @__PURE__ */ a4("option", { children: mode }, mode)) })
+          ] }),
+          /* @__PURE__ */ a4("label", { class: "check-label", children: [
+            /* @__PURE__ */ a4("input", { type: "checkbox", checked: conn.ssh !== void 0, disabled, onChange: (event) => updateShared({ ssh: checked(event) ? { host: "", port: 22 } : void 0 }) }),
+            " Use SSH tunnel"
+          ] }),
+          conn.ssh && /* @__PURE__ */ a4($, { children: [
+            /* @__PURE__ */ a4("label", { children: [
+              "SSH host",
+              /* @__PURE__ */ a4("input", { value: conn.ssh.host, disabled, onInput: (event) => updateShared({ ssh: { ...conn.ssh, host: value(event) } }) }),
+              errors.sshHost && /* @__PURE__ */ a4("small", { class: "field-error", children: errors.sshHost })
+            ] }),
+            /* @__PURE__ */ a4("label", { children: [
+              "SSH port",
+              /* @__PURE__ */ a4("input", { type: "number", min: "1", max: "65535", value: conn.ssh.port, disabled, onInput: (event) => updateShared({ ssh: { ...conn.ssh, port: Number(value(event)) } }) }),
+              errors.sshPort && /* @__PURE__ */ a4("small", { class: "field-error", children: errors.sshPort })
+            ] })
+          ] })
         ] })
       ] }),
-      /* @__PURE__ */ a4("label", { children: [
-        "Color",
-        /* @__PURE__ */ a4("select", { value: conn.color ?? "", disabled, onChange: (event) => updateShared({ color: value(event) || null }), children: [
-          /* @__PURE__ */ a4("option", { value: "", children: "None" }),
-          colors.map((color) => /* @__PURE__ */ a4("option", { value: color, children: color }, color))
-        ] })
-      ] }),
-      /* @__PURE__ */ a4("label", { class: "check-label", children: [
-        /* @__PURE__ */ a4("input", { type: "checkbox", checked: Boolean(conn.readOnly), disabled, onChange: (event) => updateShared({ readOnly: checked(event) }) }),
-        " Read only"
-      ] }),
-      /* @__PURE__ */ a4("label", { children: [
-        "TLS mode",
-        /* @__PURE__ */ a4("select", { value: conn.tls?.mode ?? "disable", disabled, onChange: (event) => updateShared({ tls: { mode: value(event) } }), children: ["disable", "require", "verify-ca", "verify-full"].map((mode) => /* @__PURE__ */ a4("option", { children: mode }, mode)) })
-      ] }),
-      /* @__PURE__ */ a4("label", { children: [
-        "CA certificate path",
-        /* @__PURE__ */ a4("input", { value: local.tls?.caFile ?? "", onInput: (event) => updateLocal({ tls: { ...local.tls, caFile: value(event) || null } }) })
-      ] }),
-      conn.driver === "oracle" && /* @__PURE__ */ a4("label", { children: [
-        "Wallet directory",
-        /* @__PURE__ */ a4("input", { value: local.tls?.walletDir ?? "", onInput: (event) => updateLocal({ tls: { ...local.tls, walletDir: value(event) || null } }) })
-      ] }),
-      /* @__PURE__ */ a4("label", { children: [
-        "Database user",
-        /* @__PURE__ */ a4("input", { autoComplete: "username", value: local.user ?? "", onInput: (event) => updateLocal({ user: value(event) }) })
-      ] }),
-      /* @__PURE__ */ a4("label", { children: [
-        "Password",
-        /* @__PURE__ */ a4("input", { type: "password", autoComplete: "new-password", value: password, placeholder: hasPassword && !clearPassword ? "Saved in keychain" : "", onInput: (event) => setPassword(value(event)) })
-      ] }),
-      hasPassword && !clearPassword && /* @__PURE__ */ a4("button", { type: "button", class: "text-button", onClick: () => {
-        setClearPassword(true);
-        setPassword("");
-      }, children: "Clear saved password" }),
-      /* @__PURE__ */ a4("label", { class: "check-label", children: [
-        /* @__PURE__ */ a4("input", { type: "checkbox", checked: conn.ssh !== void 0, disabled, onChange: (event) => updateShared({ ssh: checked(event) ? { host: "", port: 22 } : void 0 }) }),
-        " Use SSH tunnel"
-      ] }),
-      conn.ssh && /* @__PURE__ */ a4($, { children: [
-        /* @__PURE__ */ a4("label", { children: [
-          "SSH host",
-          /* @__PURE__ */ a4("input", { value: conn.ssh.host, disabled, onInput: (event) => updateShared({ ssh: { ...conn.ssh, host: value(event) } }) }),
-          errors.sshHost && /* @__PURE__ */ a4("small", { class: "field-error", children: errors.sshHost })
-        ] }),
-        /* @__PURE__ */ a4("label", { children: [
-          "SSH port",
-          /* @__PURE__ */ a4("input", { type: "number", min: "1", max: "65535", value: conn.ssh.port, disabled, onInput: (event) => updateShared({ ssh: { ...conn.ssh, port: Number(value(event)) } }) }),
-          errors.sshPort && /* @__PURE__ */ a4("small", { class: "field-error", children: errors.sshPort })
-        ] }),
-        /* @__PURE__ */ a4("label", { children: [
-          "SSH user",
-          /* @__PURE__ */ a4("input", { value: local.ssh?.user ?? "", onInput: (event) => updateLocal({ ssh: { ...local.ssh, user: value(event) } }) })
-        ] }),
-        /* @__PURE__ */ a4("label", { children: [
-          "SSH authentication",
-          /* @__PURE__ */ a4("select", { value: local.ssh?.auth ?? "agent", onChange: (event) => updateLocal({ ssh: { ...local.ssh, auth: value(event) } }), children: [
-            /* @__PURE__ */ a4("option", { value: "agent", children: "SSH agent" }),
-            /* @__PURE__ */ a4("option", { value: "key", children: "Private key" }),
-            /* @__PURE__ */ a4("option", { value: "password", children: "Password" })
+      /* @__PURE__ */ a4("section", { class: "form-section", "aria-labelledby": "personal-settings-title", children: [
+        /* @__PURE__ */ a4("h2", { id: "personal-settings-title", children: "Personal \u2014 only on this machine" }),
+        /* @__PURE__ */ a4("div", { class: "form-grid", children: [
+          /* @__PURE__ */ a4("label", { children: [
+            "Database user",
+            /* @__PURE__ */ a4("input", { autoComplete: "username", value: local.user ?? "", onInput: (event) => updateLocal({ user: value(event) }) })
+          ] }),
+          /* @__PURE__ */ a4("label", { children: [
+            "Password",
+            /* @__PURE__ */ a4("input", { type: "password", autoComplete: "new-password", value: password, placeholder: hasPassword && !clearPassword ? "Saved in keychain" : "", onInput: (event) => setPassword(value(event)) })
+          ] }),
+          hasPassword && !clearPassword && /* @__PURE__ */ a4("button", { type: "button", class: "text-button", onClick: () => {
+            setClearPassword(true);
+            setPassword("");
+          }, children: "Clear saved password" }),
+          /* @__PURE__ */ a4("label", { children: [
+            "CA certificate path",
+            /* @__PURE__ */ a4("input", { value: local.tls?.caFile ?? "", onInput: (event) => updateLocal({ tls: { ...local.tls, caFile: value(event) || null } }) })
+          ] }),
+          conn.driver === "oracle" && /* @__PURE__ */ a4("label", { children: [
+            "Wallet directory",
+            /* @__PURE__ */ a4("input", { value: local.tls?.walletDir ?? "", onInput: (event) => updateLocal({ tls: { ...local.tls, walletDir: value(event) || null } }) })
+          ] }),
+          conn.ssh && /* @__PURE__ */ a4($, { children: [
+            /* @__PURE__ */ a4("label", { children: [
+              "SSH user",
+              /* @__PURE__ */ a4("input", { value: local.ssh?.user ?? "", onInput: (event) => updateLocal({ ssh: { ...local.ssh, user: value(event) } }) })
+            ] }),
+            /* @__PURE__ */ a4("label", { children: [
+              "SSH authentication",
+              /* @__PURE__ */ a4("select", { value: local.ssh?.auth ?? "agent", onChange: (event) => updateLocal({ ssh: { ...local.ssh, auth: value(event) } }), children: [
+                /* @__PURE__ */ a4("option", { value: "agent", children: "SSH agent" }),
+                /* @__PURE__ */ a4("option", { value: "key", children: "Private key" }),
+                /* @__PURE__ */ a4("option", { value: "password", children: "Password" })
+              ] })
+            ] }),
+            local.ssh?.auth === "key" && /* @__PURE__ */ a4($, { children: [
+              /* @__PURE__ */ a4("label", { children: [
+                "Private key path",
+                /* @__PURE__ */ a4("input", { value: local.ssh.keyFile ?? "", onInput: (event) => updateLocal({ ssh: { ...local.ssh, keyFile: value(event) || null } }) })
+              ] }),
+              /* @__PURE__ */ a4("label", { children: [
+                "Key passphrase",
+                /* @__PURE__ */ a4("input", { type: "password", value: keyPassphrase, placeholder: hasSshPassphrase && !clearSshPassphrase ? "Saved in keychain" : "", onInput: (event) => setKeyPassphrase(value(event)) })
+              ] }),
+              hasSshPassphrase && !clearSshPassphrase && /* @__PURE__ */ a4("button", { type: "button", class: "text-button", onClick: () => setClearSshPassphrase(true), children: "Clear saved passphrase" })
+            ] }),
+            local.ssh?.auth === "password" && /* @__PURE__ */ a4($, { children: [
+              /* @__PURE__ */ a4("label", { children: [
+                "SSH password",
+                /* @__PURE__ */ a4("input", { type: "password", value: sshPassword, placeholder: hasSshPassword && !clearSshPassword ? "Saved in keychain" : "", onInput: (event) => setSshPassword(value(event)) })
+              ] }),
+              hasSshPassword && !clearSshPassword && /* @__PURE__ */ a4("button", { type: "button", class: "text-button", onClick: () => setClearSshPassword(true), children: "Clear saved SSH password" })
+            ] })
           ] })
         ] }),
-        local.ssh?.auth === "key" && /* @__PURE__ */ a4($, { children: [
-          /* @__PURE__ */ a4("label", { children: [
-            "Private key path",
-            /* @__PURE__ */ a4("input", { value: local.ssh.keyFile ?? "", onInput: (event) => updateLocal({ ssh: { ...local.ssh, keyFile: value(event) || null } }) })
-          ] }),
-          /* @__PURE__ */ a4("label", { children: [
-            "Key passphrase",
-            /* @__PURE__ */ a4("input", { type: "password", value: keyPassphrase, placeholder: hasSshPassphrase && !clearSshPassphrase ? "Saved in keychain" : "", onInput: (event) => setKeyPassphrase(value(event)) })
-          ] }),
-          hasSshPassphrase && !clearSshPassphrase && /* @__PURE__ */ a4("button", { type: "button", class: "text-button", onClick: () => setClearSshPassphrase(true), children: "Clear saved passphrase" })
-        ] }),
-        local.ssh?.auth === "password" && /* @__PURE__ */ a4($, { children: [
-          /* @__PURE__ */ a4("label", { children: [
-            "SSH password",
-            /* @__PURE__ */ a4("input", { type: "password", value: sshPassword, placeholder: hasSshPassword && !clearSshPassword ? "Saved in keychain" : "", onInput: (event) => setSshPassword(value(event)) })
-          ] }),
-          hasSshPassword && !clearSshPassword && /* @__PURE__ */ a4("button", { type: "button", class: "text-button", onClick: () => setClearSshPassword(true), children: "Clear saved SSH password" })
+        protection === "unavailable" && /* @__PURE__ */ a4("p", { class: "callout warning", children: "OS keychain protection is unavailable. Passwords can be kept in worker memory only and will be lost when it restarts." }),
+        /* @__PURE__ */ a4("div", { class: "form-actions", children: [
+          /* @__PURE__ */ a4("button", { class: "primary", type: "button", disabled: busy || Object.keys(errors).length > 0, onClick: () => void testConnection(), children: busy ? "Testing\u2026" : "Test connection" }),
+          /* @__PURE__ */ a4("button", { type: "button", disabled: busy, onClick: () => void savePersonal().then(() => services2.notify("Personal settings saved")).catch((error) => services2.notify(String(error), "error")), children: "Save personal settings" }),
+          /* @__PURE__ */ a4("span", { class: "test-result", role: "status", children: testResult })
         ] })
       ] })
-    ] }),
-    protection === "unavailable" && /* @__PURE__ */ a4("p", { class: "callout warning", children: "OS keychain protection is unavailable. Passwords can be kept in worker memory only and will be lost when it restarts." }),
-    /* @__PURE__ */ a4("div", { class: "form-actions", children: [
-      /* @__PURE__ */ a4("button", { class: "primary", type: "button", disabled: busy || Object.keys(errors).length > 0, onClick: () => void testConnection(), children: busy ? "Testing\u2026" : "Test connection" }),
-      /* @__PURE__ */ a4("button", { type: "button", disabled: busy, onClick: () => void savePersonal().then(() => services2.notify("Personal settings saved")).catch((error) => services2.notify(String(error), "error")), children: "Save personal settings" }),
-      /* @__PURE__ */ a4("span", { class: "test-result", role: "status", children: testResult })
     ] }),
     schemas.length > 0 && /* @__PURE__ */ a4(SchemaFilter, { schemas, selected: conn.schemas, disabled, onChange: (schemas2) => updateShared({ schemas: schemas2 }) }),
     /* @__PURE__ */ a4("p", { class: "muted small", children: "Shared settings are stored in this .orcadb file. Personal settings are stored locally." })
@@ -1605,6 +1617,15 @@ function checked(event) {
 }
 
 // src/editor/explorer/tree-model.ts
+function childTreeLevel(parentLevel) {
+  return parentLevel + 1;
+}
+function treeIndentPx(level) {
+  return 6 + (level - 1) * 14;
+}
+function supportsMaterializedViews(driver) {
+  return driver === "postgres" || driver === "oracle";
+}
 function buildTree(connections) {
   return connections.map(({ id, conn }) => ({
     id,
@@ -1681,15 +1702,16 @@ function Explorer({ services: services2, onAddConnection }) {
         }));
       } else if (node.kind === "schema" && node.schema) {
         const result = await services2.withPassword(conn, () => services2.request("meta.objects", { conn, schema: node.schema }));
+        const hasMaterializedViews = supportsMaterializedViews(conn.driver);
         children = [
           { id: `group:${node.id}:tables`, label: "Tables", kind: "group", connId: conn.id, schema: node.schema, collection: "tables" },
           { id: `group:${node.id}:views`, label: "Views", kind: "group", connId: conn.id, schema: node.schema, collection: "views" },
-          { id: `group:${node.id}:matviews`, label: "Materialized views", kind: "group", connId: conn.id, schema: node.schema, collection: "matviews" }
+          ...hasMaterializedViews ? [{ id: `group:${node.id}:matviews`, label: "Materialized views", kind: "group", connId: conn.id, schema: node.schema, collection: "matviews" }] : []
         ];
         preloaded = [
           { group: children[0], children: result.tables.map((row) => objectNode(conn.id, node.schema, "table", row.name)) },
           { group: children[1], children: result.views.map((row) => objectNode(conn.id, node.schema, "view", row.name)) },
-          { group: children[2], children: result.matviews.map((row) => objectNode(conn.id, node.schema, "matview", row.name)) }
+          ...hasMaterializedViews ? [{ group: children[2], children: result.matviews.map((row) => objectNode(conn.id, node.schema, "matview", row.name)) }] : []
         ];
       } else if (node.kind === "object" && node.schema && node.name) {
         const result = await services2.withPassword(conn, () => services2.request("meta.columns", { conn, schema: node.schema, table: node.name }));
@@ -1831,7 +1853,7 @@ function Explorer({ services: services2, onAddConnection }) {
         const node = allNodes(visibleRoots, state).find((row) => row.id === item.dataset.nodeId);
         if (node) node.kind === "object" ? openObject(node) : toggle(node);
       }
-    }, children: visibleRoots.map((node) => /* @__PURE__ */ a4(TreeBranch, { node, state, parentId: null, connState: node.kind === "connection" ? connectionStatus(node.connId ?? "") : void 0, onToggle: toggle, onOpen: openObject, onContext: (event, node2) => {
+    }, children: visibleRoots.map((node) => /* @__PURE__ */ a4(TreeBranch, { node, state, level: 1, parentId: null, connState: node.kind === "connection" ? connectionStatus(node.connId ?? "") : void 0, onToggle: toggle, onOpen: openObject, onContext: (event, node2) => {
       event.preventDefault();
       setMenu({ x: event.clientX, y: event.clientY, node: node2 });
     }, onRetry: load, focusedId, setFocusedId }, node.id)) }),
@@ -1874,7 +1896,8 @@ function TreeBranch(props) {
         "data-node-id": node.id,
         "data-parent-id": props.parentId ?? "",
         "aria-expanded": expandable ? expanded : void 0,
-        "aria-level": depth(node.id),
+        "aria-level": props.level,
+        style: { paddingLeft: `${treeIndentPx(props.level)}px` },
         tabIndex: props.focusedId === node.id || props.focusedId === null && node.kind === "connection" ? 0 : -1,
         onFocus: () => props.setFocusedId(node.id),
         onDblClick: () => node.kind === "object" ? props.onOpen(node) : props.onToggle(node),
@@ -1902,7 +1925,7 @@ function TreeBranch(props) {
       /* @__PURE__ */ a4("span", { children: current.error }),
       /* @__PURE__ */ a4("button", { onClick: () => void props.onRetry(node), children: "Retry" })
     ] }),
-    expanded && current.status === "loaded" && children.map((child) => /* @__PURE__ */ a4(TreeBranch, { ...props, node: child, parentId: node.id, connState: void 0 }, child.id))
+    expanded && current.status === "loaded" && children.map((child) => /* @__PURE__ */ a4(TreeBranch, { ...props, node: child, level: childTreeLevel(props.level), parentId: node.id, connState: void 0 }, child.id))
   ] }, node.id);
 }
 function filterSchemas(conn, schemas) {
@@ -1917,9 +1940,6 @@ function menuItems(node) {
 }
 function allNodes(nodes, state) {
   return nodes.flatMap((node) => [node, ...allNodes(state[node.id]?.children ?? node.children ?? [], state)]);
-}
-function depth(id) {
-  return (id.match(/:/g)?.length ?? 0) + 1;
 }
 function connectionColor(id) {
   return doc.value.connections.find((conn) => conn.id === id)?.color ?? "";
@@ -2119,14 +2139,14 @@ function blockCommentEnd(sql2, start, nested) {
     const end = sql2.indexOf("*/", start + 2);
     return end < 0 ? sql2.length : end + 2;
   }
-  let depth2 = 1;
+  let depth = 1;
   let i5 = start + 2;
   while (i5 < sql2.length) {
     if (sql2.startsWith("*/", i5)) {
       i5 += 2;
-      if (--depth2 === 0) return i5;
+      if (--depth === 0) return i5;
     } else if (sql2.startsWith("/*", i5)) {
-      depth2++;
+      depth++;
       i5 += 2;
     } else {
       i5++;
@@ -2299,14 +2319,14 @@ function containsPair(tokens2, first, second) {
 }
 function topLevel(tokens2) {
   const result = [];
-  let depth2 = 0;
+  let depth = 0;
   for (const token of tokens2) {
     if (token === "(") {
-      depth2++;
+      depth++;
     } else if (token === ")") {
-      if (depth2 === 0) break;
-      depth2--;
-    } else if (depth2 === 0) {
+      if (depth === 0) break;
+      depth--;
+    } else if (depth === 0) {
       result.push(token);
     }
   }
@@ -3592,7 +3612,7 @@ var TreeCursor = class {
   get node() {
     if (!this.buffer)
       return this._tree;
-    let cache = this.bufferNode, result = null, depth2 = 0;
+    let cache = this.bufferNode, result = null, depth = 0;
     if (cache && cache.context == this.buffer) {
       scan: for (let index = this.index, d5 = this.stack.length; d5 >= 0; ) {
         for (let c4 = cache; c4; c4 = c4._parent)
@@ -3600,13 +3620,13 @@ var TreeCursor = class {
             if (index == this.index)
               return c4;
             result = c4;
-            depth2 = d5 + 1;
+            depth = d5 + 1;
             break scan;
           }
         index = this.stack[--d5];
       }
     }
-    for (let i5 = depth2; i5 < this.stack.length; i5++)
+    for (let i5 = depth; i5 < this.stack.length; i5++)
       result = new BufferNode(this.buffer, result, this.stack[i5]);
     return this.bufferNode = new BufferNode(this.buffer, result, this.index);
   }
@@ -3625,11 +3645,11 @@ var TreeCursor = class {
   skipped, and `leave` isn't called for it.
   */
   iterate(enter, leave) {
-    for (let depth2 = 0; ; ) {
+    for (let depth = 0; ; ) {
       let mustLeave = false;
       if (this.type.isAnonymous || enter(this) !== false) {
         if (this.firstChild()) {
-          depth2++;
+          depth++;
           continue;
         }
         if (!this.type.isAnonymous)
@@ -3639,12 +3659,12 @@ var TreeCursor = class {
         if (mustLeave && leave)
           leave(this);
         mustLeave = this.type.isAnonymous;
-        if (!depth2)
+        if (!depth)
           return;
         if (this.nextSibling())
           break;
         this.parent();
-        depth2--;
+        depth--;
         mustLeave = true;
       }
     }
@@ -3680,7 +3700,7 @@ function buildTree2(data) {
   let cursor = Array.isArray(buffer) ? new FlatBufferCursor(buffer, buffer.length) : buffer;
   let types2 = nodeSet.types;
   let contextHash = 0, lookAhead = 0;
-  function takeNode(parentStart, minPos, children2, positions2, inRepeat, depth2) {
+  function takeNode(parentStart, minPos, children2, positions2, inRepeat, depth) {
     let { id, start, end, size } = cursor;
     if (size < 0) {
       cursor.next();
@@ -3724,7 +3744,7 @@ function buildTree2(data) {
             groupLookAhead = lookAhead;
           }
           cursor.next();
-        } else if (depth2 > 2500) {
+        } else if (depth > 2500) {
           takeFlatNode(start, endPos, localChildren, localPositions);
         } else {
           if (localInRepeat >= 0 && cursor.size == -1 && reused[cursor.id].type == nodeSet.types[localInRepeat]) {
@@ -3734,7 +3754,7 @@ function buildTree2(data) {
             lastEnd = cursor.start;
             groupLookAhead = lookAhead;
           }
-          takeNode(start, endPos, localChildren, localPositions, localInRepeat, depth2 + 1);
+          takeNode(start, endPos, localChildren, localPositions, localInRepeat, depth + 1);
         }
       }
       if (localInRepeat >= 0 && lastGroup > 0 && lastGroup < localChildren.length)
@@ -7633,7 +7653,7 @@ var StyleModule = class {
 };
 function splitSelector(selector) {
   if (/^@/.test(selector)) return [selector];
-  let result = [], depth2 = 0, inStr = null, lastNonSpace = 0, cut = 0;
+  let result = [], depth = 0, inStr = null, lastNonSpace = 0, cut = 0;
   for (let i5 = 0; i5 < selector.length; i5++) {
     let next = selector[i5];
     if (next == "\\") {
@@ -7642,10 +7662,10 @@ function splitSelector(selector) {
       if (next == inStr) inStr = false;
       else if (!inStr) inStr = next;
     } else if ((next == "[" || next == "(") && !inStr) {
-      depth2++;
+      depth++;
     } else if ((next == "]" || next == ")") && !inStr) {
-      depth2--;
-    } else if (next == "," && !depth2 && !inStr) {
+      depth--;
+    } else if (next == "," && !depth && !inStr) {
       result.push(selector.slice(cut, lastNonSpace));
       cut = i5 + 1;
     }
@@ -19343,17 +19363,17 @@ function matchBrackets(state, pos, dir, config = {}) {
 }
 function matchMarkedBrackets(_state, _pos, dir, token, handle, matching, brackets) {
   let parent = token.parent, firstToken = { from: handle.from, to: handle.to };
-  let depth2 = 0, cursor = parent === null || parent === void 0 ? void 0 : parent.cursor();
+  let depth = 0, cursor = parent === null || parent === void 0 ? void 0 : parent.cursor();
   if (cursor && (dir < 0 ? cursor.childBefore(token.from) : cursor.childAfter(token.to)))
     do {
       if (dir < 0 ? cursor.to <= token.from : cursor.from >= token.to) {
-        if (depth2 == 0 && matching.indexOf(cursor.type.name) > -1 && cursor.from < cursor.to) {
+        if (depth == 0 && matching.indexOf(cursor.type.name) > -1 && cursor.from < cursor.to) {
           let endHandle = findHandle(cursor);
           return { start: firstToken, end: endHandle ? { from: endHandle.from, to: endHandle.to } : void 0, matched: true };
         } else if (matchingNodes(cursor.type, dir, brackets)) {
-          depth2++;
+          depth++;
         } else if (matchingNodes(cursor.type, -dir, brackets)) {
-          if (depth2 == 0) {
+          if (depth == 0) {
             let endHandle = findHandle(cursor);
             return {
               start: firstToken,
@@ -19361,7 +19381,7 @@ function matchMarkedBrackets(_state, _pos, dir, token, handle, matching, bracket
               matched: false
             };
           }
-          depth2--;
+          depth--;
         }
       }
     } while (dir < 0 ? cursor.prevSibling() : cursor.nextSibling());
@@ -19375,7 +19395,7 @@ function matchPlainBrackets(state, pos, dir, tree, tokenType, maxScanDistance, b
   if (bracket2 < 0 || bracket2 % 2 == 0 != dir > 0)
     return null;
   let startToken = { from: dir < 0 ? pos - 1 : pos, to: dir > 0 ? pos + 1 : pos };
-  let iter = state.doc.iterRange(pos, dir > 0 ? state.doc.length : 0), depth2 = 0;
+  let iter = state.doc.iterRange(pos, dir > 0 ? state.doc.length : 0), depth = 0;
   for (let distance = 0; !iter.next().done && distance <= maxScanDistance; ) {
     let text = iter.value;
     if (dir < 0)
@@ -19386,11 +19406,11 @@ function matchPlainBrackets(state, pos, dir, tree, tokenType, maxScanDistance, b
       if (found < 0 || tree.resolveInner(basePos + pos2, 1).type != tokenType)
         continue;
       if (found % 2 == 0 == dir > 0) {
-        depth2++;
-      } else if (depth2 == 1) {
+        depth++;
+      } else if (depth == 1) {
         return { start: startToken, end: { from: basePos + pos2, to: basePos + pos2 + 1 }, matched: found >> 1 == bracket2 >> 1 };
       } else {
-        depth2--;
+        depth--;
       }
     }
     if (dir > 0)
@@ -19523,13 +19543,13 @@ var Stack = class _Stack {
   */
   reduce(action) {
     var _a2;
-    let depth2 = action >> 19, type = action & 65535;
+    let depth = action >> 19, type = action & 65535;
     let { parser: parser2 } = this.p;
     let lookaheadRecord = this.reducePos < this.pos - 25 && this.setLookAhead(this.pos);
     let dPrec = parser2.dynamicPrecedence(type);
     if (dPrec)
       this.score += dPrec;
-    if (depth2 == 0) {
+    if (depth == 0) {
       if (type < parser2.minRepeatTerm && this.reducePos < this.pos)
         this.reducePos = this.pos;
       this.pushState(parser2.getGoto(this.state, type, true), this.reducePos);
@@ -19538,7 +19558,7 @@ var Stack = class _Stack {
       this.reduceContext(type, this.reducePos);
       return;
     }
-    let base2 = this.stack.length - (depth2 - 1) * 3 - (action & 262144 ? 6 : 0);
+    let base2 = this.stack.length - (depth - 1) * 3 - (action & 262144 ? 6 : 0);
     let start = base2 ? this.stack[base2 - 2] : this.p.ranges[0].from;
     if (type < parser2.minRepeatTerm && start == this.reducePos && this.reducePos < this.pos)
       this.reducePos = this.pos;
@@ -19780,8 +19800,8 @@ var Stack = class _Stack {
     if ((reduce & 65536) == 0)
       return false;
     if (!parser2.validAction(this.state, reduce)) {
-      let depth2 = reduce >> 19, term = reduce & 65535;
-      let target = this.stack.length - depth2 * 3;
+      let depth = reduce >> 19, term = reduce & 65535;
+      let target = this.stack.length - depth * 3;
       if (target < 0 || parser2.getGoto(this.stack[target], term, false) < 0) {
         let backup = this.findForcedReduction();
         if (backup == null)
@@ -19802,21 +19822,21 @@ var Stack = class _Stack {
   */
   findForcedReduction() {
     let { parser: parser2 } = this.p, seen = [];
-    let explore = (state, depth2) => {
+    let explore = (state, depth) => {
       if (seen.includes(state))
         return;
       seen.push(state);
       return parser2.allActions(state, (action) => {
         if (action & (262144 | 131072)) ;
         else if (action & 65536) {
-          let rDepth = (action >> 19) - depth2;
+          let rDepth = (action >> 19) - depth;
           if (rDepth > 1) {
             let term = action & 65535, target = this.stack.length - rDepth * 3;
             if (target >= 0 && parser2.getGoto(this.stack[target], term, false) >= 0)
               return rDepth << 19 | 65536 | term;
           }
         } else {
-          let found = explore(action, depth2 + 1);
+          let found = explore(action, depth + 1);
           if (found != null)
             return found;
         }
@@ -19960,14 +19980,14 @@ var SimulatedStack = class {
     this.base = this.stack.length;
   }
   reduce(action) {
-    let term = action & 65535, depth2 = action >> 19;
-    if (depth2 == 0) {
+    let term = action & 65535, depth = action >> 19;
+    if (depth == 0) {
       if (this.stack == this.start.stack)
         this.stack = this.stack.slice();
       this.stack.push(this.state, 0, 0);
       this.base += 3;
     } else {
-      this.base -= (depth2 - 1) * 3;
+      this.base -= (depth - 1) * 3;
     }
     let goto = this.start.p.parser.getGoto(this.stack[this.base - 3], term, true);
     this.state = goto;
@@ -21476,18 +21496,18 @@ function tokensFor(d5) {
       input.acceptToken(LineComment);
     } else if (next == 47 && input.next == 42) {
       input.advance();
-      for (let depth2 = 1; ; ) {
+      for (let depth = 1; ; ) {
         let cur = input.next;
         if (input.next < 0)
           break;
         input.advance();
         if (cur == 42 && input.next == 47) {
-          depth2--;
+          depth--;
           input.advance();
-          if (!depth2)
+          if (!depth)
             break;
         } else if (cur == 47 && input.next == 42) {
-          depth2++;
+          depth++;
           input.advance();
         }
       }
@@ -24191,25 +24211,25 @@ function editorTheme(colorScheme) {
   return EditorView.theme({
     "&": {
       height: "100%",
-      color: "var(--orca-editor-foreground, var(--orca-text, #252a31))",
-      backgroundColor: "var(--orca-editor-background, var(--orca-background, #ffffff))",
+      color: "var(--dbx-fg)",
+      backgroundColor: "var(--dbx-bg)",
       fontSize: "13px"
     },
-    ".cm-content": { caretColor: "var(--orca-accent, #2563eb)", padding: "12px 0" },
-    ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--orca-accent, #2563eb)" },
-    "&.cm-focused .cm-selectionBackground, .cm-selectionBackground": { backgroundColor: "var(--orca-selection, #dbeafe)" },
+    ".cm-content": { caretColor: "var(--dbx-accent)", padding: "12px 0" },
+    ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--dbx-accent)" },
+    "&.cm-focused .cm-selectionBackground, .cm-selectionBackground": { backgroundColor: "var(--dbx-selection)" },
     ".cm-gutters": {
-      color: "var(--orca-muted, #77808c)",
-      backgroundColor: "var(--orca-panel, #f6f7f9)",
-      borderRight: "1px solid var(--orca-border, #e2e5e9)"
+      color: "var(--dbx-muted)",
+      backgroundColor: "var(--dbx-surface)",
+      borderRight: "1px solid var(--dbx-line)"
     },
-    ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "var(--orca-hover, #f1f3f5)" },
+    ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "var(--dbx-surface-soft)" },
     ".cm-tooltip": {
-      color: "var(--orca-text, #252a31)",
-      backgroundColor: "var(--orca-panel, #ffffff)",
-      border: "1px solid var(--orca-border, #d6dbe1)"
+      color: "var(--dbx-fg)",
+      backgroundColor: "var(--dbx-surface)",
+      border: "1px solid var(--dbx-line)"
     },
-    ".cm-dbx-error": { textDecoration: "underline wavy var(--orca-danger, #dc2626)", textUnderlineOffset: "3px" }
+    ".cm-dbx-error": { textDecoration: "underline wavy var(--dbx-danger)", textUnderlineOffset: "3px" }
   }, { dark: colorScheme === "dark" });
 }
 function errorDecoration(position, docLength) {
@@ -24307,6 +24327,7 @@ function normalizeMaxRows(value2) {
 }
 
 // src/editor/console/ConsoleTab.tsx
+var consoleSplitById = /* @__PURE__ */ new Map();
 function ConsoleTab(props) {
   const { conn, consoleId, services: services2 } = props;
   const [sqlText, setSqlText] = d2("");
@@ -24324,10 +24345,13 @@ function ConsoleTab(props) {
   const [historyEntries, setHistoryEntries] = d2([]);
   const [historySearch, setHistorySearch] = d2("");
   const [ready, setReady] = d2(false);
+  const [editorPercent, setEditorPercentState] = d2(() => consoleSplitById.get(consoleId) ?? 45);
   const [colorScheme, setColorScheme] = d2(
     () => document.documentElement.classList.contains("dark") ? "dark" : "light"
   );
   const editorHost = T2(null);
+  const consoleRoot = T2(null);
+  const splitDrag = T2(null);
   const editorRef = T2(null);
   const persistenceRef = T2(null);
   const activeJobRef = T2(null);
@@ -24341,6 +24365,19 @@ function ConsoleTab(props) {
   const readyRef = T2(ready);
   const sqlRef = T2(sqlText);
   const sessionResetNotifiedRef = T2(/* @__PURE__ */ new Set());
+  const minimumSplitPercent = () => {
+    const root2 = consoleRoot.current;
+    const toolbar = root2?.querySelector(".dbx-console-toolbar");
+    if (!root2 || !toolbar) return 10;
+    const availableHeight = root2.clientHeight - toolbar.offsetHeight - 8;
+    return availableHeight > 0 ? Math.min(50, 80 / availableHeight * 100) : 50;
+  };
+  const setEditorPercent = (value2) => {
+    const minimum = minimumSplitPercent();
+    const next = Math.max(minimum, Math.min(100 - minimum, value2));
+    consoleSplitById.set(consoleId, next);
+    setEditorPercentState(next);
+  };
   schemaRef.current = schema;
   readyRef.current = ready;
   sqlRef.current = sqlText;
@@ -24600,10 +24637,10 @@ function ConsoleTab(props) {
       ok
     }));
   }, [jobState]);
-  return /* @__PURE__ */ a4("main", { class: "dbx-console", style: { borderTopColor: connectionColor2(conn) }, children: [
+  return /* @__PURE__ */ a4("main", { class: "dbx-console", ref: consoleRoot, style: { borderTopColor: connectionColor2(conn), gridTemplateRows: `auto minmax(80px, ${editorPercent}fr) 8px minmax(80px, ${100 - editorPercent}fr)` }, children: [
     /* @__PURE__ */ a4("header", { class: "dbx-console-toolbar", children: [
       /* @__PURE__ */ a4("div", { class: "dbx-console-actions", children: [
-        /* @__PURE__ */ a4("button", { type: "button", onClick: () => run("statement"), disabled: isRunning, title: "Run statement (Mod+Enter)", children: "\u25B6 Run" }),
+        /* @__PURE__ */ a4("button", { type: "button", class: "primary", onClick: () => run("statement"), disabled: isRunning, title: "Run statement (Mod+Enter)", children: "\u25B6 Run" }),
         /* @__PURE__ */ a4("button", { type: "button", onClick: () => run("script"), disabled: isRunning, title: "Run script (Shift+Mod+Enter)", children: "\u23F5\u23F5 Script" }),
         /* @__PURE__ */ a4("button", { type: "button", onClick: cancel, disabled: !activeJobRef.current || jobState?.state !== "running", title: "Cancel (Esc)", children: "\u25A0 Cancel" }),
         isRunning && /* @__PURE__ */ a4("span", { class: "dbx-running-indicator", children: [
@@ -24633,6 +24670,53 @@ function ConsoleTab(props) {
       /* @__PURE__ */ a4("div", { class: "dbx-editor-host", ref: editorHost }),
       errorPosition !== null && /* @__PURE__ */ a4("span", { class: "dbx-editor-error-label", role: "status", children: "Error position" })
     ] }),
+    /* @__PURE__ */ a4(
+      "div",
+      {
+        class: "dbx-console-splitter",
+        role: "separator",
+        "aria-orientation": "horizontal",
+        "aria-label": "Resize SQL editor and query output",
+        "aria-valuemin": Math.floor(minimumSplitPercent()),
+        "aria-valuemax": Math.ceil(100 - minimumSplitPercent()),
+        "aria-valuenow": Math.round(editorPercent),
+        "aria-valuetext": `${Math.round(editorPercent)}% editor`,
+        tabIndex: 0,
+        onPointerDown: (event) => {
+          const root2 = consoleRoot.current;
+          const toolbar = root2?.querySelector(".dbx-console-toolbar");
+          if (!root2 || !toolbar) return;
+          const bounds = toolbar.getBoundingClientRect();
+          const height = root2.clientHeight - toolbar.offsetHeight - 8;
+          if (height < 160) return;
+          splitDrag.current = { pointerId: event.pointerId, top: bounds.bottom, height };
+          event.currentTarget.setPointerCapture(event.pointerId);
+        },
+        onPointerMove: (event) => {
+          const drag = splitDrag.current;
+          if (!drag || drag.pointerId !== event.pointerId) return;
+          setEditorPercent((event.clientY - drag.top) / drag.height * 100);
+        },
+        onPointerUp: (event) => {
+          if (splitDrag.current?.pointerId !== event.pointerId) return;
+          splitDrag.current = null;
+          if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+        },
+        onPointerCancel: () => {
+          splitDrag.current = null;
+        },
+        onKeyDown: (event) => {
+          const minimum = minimumSplitPercent();
+          const step = event.shiftKey ? 10 : 2;
+          if (event.key === "ArrowUp") setEditorPercent(editorPercent - step);
+          else if (event.key === "ArrowDown") setEditorPercent(editorPercent + step);
+          else if (event.key === "Home") setEditorPercent(minimum);
+          else if (event.key === "End") setEditorPercent(100 - minimum);
+          else return;
+          event.preventDefault();
+        }
+      }
+    ),
     /* @__PURE__ */ a4("section", { class: "dbx-output-area", "aria-label": "Query output", children: [
       /* @__PURE__ */ a4("nav", { class: "dbx-result-tabs", "aria-label": "Results", children: [
         /* @__PURE__ */ a4("button", { type: "button", class: activeTab === "output" ? "active" : "", onClick: () => setActiveTab("output"), children: "Output" }),
@@ -24715,17 +24799,15 @@ function ConsoleTab(props) {
   ] });
 }
 function connectionColor2(conn) {
-  const name2 = conn.color;
-  if (!name2) return "var(--orca-accent, #3674d8)";
-  const fallback = {
-    red: "#df5b5b",
-    orange: "#dc8744",
-    yellow: "#c8a52d",
-    green: "#3a9b67",
-    blue: "#3674d8",
-    purple: "#8b63c7"
+  const colors2 = {
+    red: "var(--dbx-connection-red)",
+    orange: "var(--dbx-connection-orange)",
+    yellow: "var(--dbx-connection-yellow)",
+    green: "var(--dbx-connection-green)",
+    blue: "var(--dbx-connection-blue)",
+    purple: "var(--dbx-connection-purple)"
   };
-  return `var(--orca-${name2}, var(--orca-color-${name2}, ${fallback[name2] ?? "#3674d8"}))`;
+  return conn.color ? colors2[conn.color] ?? "var(--dbx-accent)" : "var(--dbx-accent)";
 }
 function OutputLine({ statement, at }) {
   const outcome = statement.outcome;
@@ -25579,7 +25661,7 @@ function Grid(props) {
           ] }),
           /* @__PURE__ */ a4("tr", { class: "dbx-grid-filter-row", children: [
             /* @__PURE__ */ a4("th", { class: "dbx-grid-gutter" }),
-            source.columns.map((column, index) => /* @__PURE__ */ a4("th", { children: /* @__PURE__ */ a4("input", { "aria-label": `Filter ${column.name}`, value: draftState.draftColumns[index] ?? "", title: "=x  !=x  >x  >=x  <x  <=x  null  !null; otherwise contains", placeholder: "=x  !=x  >x  >=x  <x  <=x  null  !null", onInput: (event) => filterInput(index, event.currentTarget.value) }) }, `filter-${column.name}-${index}`))
+            source.columns.map((column, index) => /* @__PURE__ */ a4("th", { children: /* @__PURE__ */ a4("input", { "aria-label": `Filter ${column.name}`, value: draftState.draftColumns[index] ?? "", title: "=x  !=x  >x  >=x  <x  <=x  null  !null; otherwise contains", placeholder: "Filter", onInput: (event) => filterInput(index, event.currentTarget.value) }) }, `filter-${column.name}-${index}`))
           ] })
         ] }),
         /* @__PURE__ */ a4("tbody", { children: [
