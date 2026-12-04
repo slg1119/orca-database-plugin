@@ -221,7 +221,13 @@ button.menu-dismiss:hover:not(:disabled), button.menu-dismiss:focus, button.menu
 .ide-toolbar-divider { width: 1px; height: 22px; background: var(--dbx-line); margin: 0 2px; }
 .toolbar-select { position: relative; display: inline-flex; align-items: center; gap: 7px; height: 30px; border: 1px solid var(--dbx-line); border-radius: 6px; background: var(--dbx-secondary); padding: 0 8px; }
 .toolbar-select select { width: auto; max-width: 210px; min-width: 68px; min-height: 26px; padding: 2px 20px 2px 0; border: 0; background: transparent; color: var(--dbx-secondary-fg); font-size: 12px; }
-.connection-picker select { min-width: 128px; }
+.connection-picker { flex: 0 1 280px; min-width: 220px; max-width: 320px; padding-right: 8px; }
+.connection-picker-copy { display: flex; min-width: 0; flex: 1 1 auto; align-items: baseline; gap: 7px; overflow: hidden; white-space: nowrap; pointer-events: none; }
+.connection-picker-name { min-width: 0; overflow: hidden; color: var(--dbx-secondary-fg); font-size: 12px; text-overflow: ellipsis; }
+.connection-picker-engine { flex: 0 0 auto; color: var(--dbx-muted); font-size: 9px; }
+.connection-picker-chevron { flex: 0 0 auto; color: var(--dbx-muted); font-size: 12px; pointer-events: none; }
+.connection-picker .connection-picker-select { position: absolute; z-index: 1; inset: 0; width: 100% !important; max-width: none !important; min-width: 0 !important; height: 100%; min-height: 0 !important; padding: 0; opacity: 0; cursor: pointer; }
+.connection-picker:focus-within { outline: 2px solid var(--dbx-ring); outline-offset: 2px; }
 .schema-picker select { max-width: 132px; }
 .toolbar-mode { min-height: 25px; display: inline-flex; align-items: center; padding: 0 8px; border-radius: 5px; background: var(--dbx-muted-bg); color: var(--dbx-muted); font-size: 11px; white-space: nowrap; }
 .toolbar-mode.readonly { background: var(--dbx-warning-soft); color: var(--dbx-warning-fg); }
@@ -300,8 +306,9 @@ kbd { min-width: max-content; border: 1px solid var(--dbx-line); border-radius: 
 .tab-close { width: 22px; min-width: 22px; min-height: 24px; margin-right: 3px; }
 .editor-breadcrumb { height: 26px; flex: 0 0 26px; display: flex; align-items: center; gap: 7px; padding: 0 13px; overflow: hidden; border-bottom: 1px solid var(--dbx-line); color: var(--dbx-muted); font-size: 10px; white-space: nowrap; }
 .editor-breadcrumb strong { overflow: hidden; color: var(--dbx-fg); font-weight: 550; text-overflow: ellipsis; }
-.tab-content { flex: 1 1 auto; min-width: 0; min-height: 0; overflow: hidden; }
+.tab-content { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .tab-panel { overflow: hidden; }
+.tab-content > .tab-panel { flex: 1 1 auto; }
 .ide-shell .dbx-console { border-top-width: 0 !important; min-height: 0; }
 .ide-shell .dbx-console-toolbar { display: none; }
 /* The hidden toolbar leaves the grid, so pin the rest to their rows or they shift up one track. */
@@ -333,8 +340,8 @@ kbd { min-width: max-content; border: 1px solid var(--dbx-line); border-radius: 
 .inspector-empty strong { color: var(--dbx-fg); font-size: 11px; }
 .inspector-active-tab { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
-.ide-statusbar { flex: 0 0 24px; min-height: 24px; display: flex; align-items: center; gap: 12px; padding: 0 9px 0 0; overflow: hidden; border-top: 1px solid var(--dbx-line); background: var(--dbx-surface); color: var(--dbx-muted); font-size: 10px; white-space: nowrap; }
-.status-connection { height: 24px; flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; background: var(--dbx-accent); color: var(--dbx-accent-fg); font-weight: 650; }
+.ide-statusbar { flex: 0 0 24px; min-height: 24px; display: flex; align-items: center; gap: 12px; padding: 0 9px; overflow: hidden; border-top: 1px solid var(--dbx-line); background: var(--dbx-surface); color: var(--dbx-muted); font-size: 10px; white-space: nowrap; }
+.status-connection { height: 24px; flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; margin-left: -9px; padding: 0 10px; background: var(--dbx-accent); color: var(--dbx-accent-fg); font-weight: 650; }
 .status-connection .connection-dot { width: 7px; height: 7px; flex-basis: 7px; background: currentColor; }
 .status-segment { flex: 0 0 auto; color: var(--dbx-muted); }
 .status-spacer { flex: 1 1 auto; }
@@ -365,6 +372,7 @@ kbd { min-width: max-content; border: 1px solid var(--dbx-line); border-radius: 
   .workspace-navigation[data-expanded="true"] .workspace-sidebar { width: min(270px, calc(100vw - 48px)); border-right: 1px solid var(--dbx-line); box-shadow: 10px 0 24px color-mix(in srgb, var(--dbx-fg) 13%, transparent); }
   .workspace-sidebar .explorer { width: min(270px, calc(100vw - 48px)) !important; min-width: 0; }
   .ide-toolbar { gap: 5px; }
+  .connection-picker { flex-basis: 250px; }
   .command-trigger { flex-basis: 210px; }
   .toolbar-spacer { flex-basis: 0; }
 }

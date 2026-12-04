@@ -1,4 +1,6 @@
 import type { ConnectionConfig, DriverId } from '../../shared/model.ts'
+import { LIMITS } from '../../shared/protocol.ts'
+import type { QueryHistoryEntry } from '../console/logic.ts'
 import type { TabState } from '../store/tabs.ts'
 import type { TreeNode, TreeState } from '../explorer/tree-model.ts'
 
@@ -13,11 +15,12 @@ export const ACTIVITY_REGISTRY: readonly ActivityItem[] = [
 
 export type PaletteItem = {
   id: string
-  kind: 'tab' | 'table' | 'view' | 'command'
+  kind: 'tab' | 'connection' | 'query' | 'table' | 'view' | 'command'
   label: string
   detail: string
   tabId?: string
   connId?: string
+  sql?: string
   schema?: string
   name?: string
   objectKind?: 'table' | 'view' | 'matview'
@@ -29,12 +32,33 @@ export function buildPaletteIndex(
   connections: readonly ConnectionConfig[],
   roots: readonly TreeNode[],
   treeState: TreeState,
+  historyByConnection: Readonly<Record<string, readonly QueryHistoryEntry[]>> = {},
 ): PaletteItem[] {
   const items: PaletteItem[] = tabs.map(tab => ({
     id: `tab:${tab.id}`, kind: 'tab', label: tab.title,
     detail: `${tab.kind} · ${connections.find(conn => conn.id === tab.connId)?.name ?? ''}`,
     tabId: tab.id,
   }))
+
+  for (const conn of connections) {
+    items.push({
+      id: `connection:${conn.id}`,
+      kind: 'connection',
+      label: conn.name,
+      detail: `${driverLabels[conn.driver]} · Open console`,
+      connId: conn.id,
+    })
+    for (const [index, entry] of (historyByConnection[conn.id] ?? []).entries()) {
+      items.push({
+        id: `query:${conn.id}:${entry.at}:${index}`,
+        kind: 'query',
+        label: entry.sql.replace(/\s+/g, ' ').trim().slice(0, 100) || '(empty query)',
+        detail: `${conn.name} · Recent query`,
+        connId: conn.id,
+        sql: entry.sql,
+      })
+    }
+  }
 
   const visit = (nodes: readonly TreeNode[]) => {
     for (const node of nodes) {
@@ -63,6 +87,23 @@ export function buildPaletteIndex(
     id: `command:${command}`, kind: 'command' as const, label, detail, command,
   })))
   return items
+}
+
+/** Merge storage reads with live console updates without letting an older read erase a new query. */
+export function mergeQueryHistory<T extends QueryHistoryEntry>(
+  ...lists: readonly (readonly T[])[]
+): T[] {
+  const merged = new Map<string, T>()
+  for (const list of lists) {
+    for (const entry of list) {
+      const key = `${entry.at}\u0000${entry.sql}`
+      const previous = merged.get(key)
+      if (!previous || entry.elapsedMs > previous.elapsedMs) merged.set(key, entry)
+    }
+  }
+  return [...merged.values()]
+    .sort((left, right) => Date.parse(right.at) - Date.parse(left.at))
+    .slice(0, LIMITS.historyEntries)
 }
 
 function subsequenceScore(query: string, target: string): number | null {
@@ -143,7 +184,7 @@ export function statusBarContent(input: StatusBarInput): StatusBarContent {
   if (input.elapsedMs !== null && input.elapsedMs !== undefined && input.elapsedMs >= 0) resultParts.push(`${input.elapsedMs} ms`)
   return {
     connection,
-    schema: input.schema || null,
+    schema: input.schema || '—',
     transaction: input.transactionMode || 'Tx: Auto',
     cursor: input.line && input.column ? `Ln ${input.line}, Col ${input.column}` : null,
     result: resultParts.length ? resultParts.join(' · ') : null,
