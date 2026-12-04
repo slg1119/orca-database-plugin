@@ -48,14 +48,16 @@
 
 .dbx-grid-toolbar {
   display: flex;
+  flex-wrap: wrap;
   flex: 0 0 auto;
   align-items: center;
+  align-content: flex-start;
   gap: 7px;
   min-height: 40px;
   padding: 5px 8px;
   border-bottom: 1px solid var(--dbx-line);
   background: var(--dbx-surface);
-  overflow-x: auto;
+  overflow: visible;
 }
 
 .dbx-grid-search,
