@@ -1098,8 +1098,8 @@ function orderKeys(value2, keys) {
 function withoutCredentialKeys(value2) {
   return Object.fromEntries(Object.entries(value2).filter(([key]) => !credentialKeys.has(key.toLowerCase())));
 }
-function serializeOrcadb(doc3) {
-  const connections = doc3.connections.map((connection) => {
+function serializeOrcadb(doc4) {
+  const connections = doc4.connections.map((connection) => {
     const ordered = orderKeys(withoutCredentialKeys(connection), connectionKeys);
     for (const [key, keys] of [["oracle", ["sid"]], ["tls", ["mode"]], ["ssh", ["host", "port"]]]) {
       const nested = ordered[key];
@@ -1110,7 +1110,7 @@ function serializeOrcadb(doc3) {
     }
     return ordered;
   });
-  return JSON.stringify(orderKeys({ ...doc3, connections }, docKeys), null, 2) + "\n";
+  return JSON.stringify(orderKeys({ ...doc4, connections }, docKeys), null, 2) + "\n";
 }
 function equal(a5, b4) {
   if (a5 === b4) return true;
@@ -1129,7 +1129,7 @@ function mergeConnection(base2, outside, mine) {
   return mine ?? outside;
 }
 function mergeOrcadb(base2, outside, mine) {
-  const byId = (doc3) => new Map(doc3.connections.map((connection) => [connection.id, connection]));
+  const byId = (doc4) => new Map(doc4.connections.map((connection) => [connection.id, connection]));
   const baseById = byId(base2);
   const outsideById = byId(outside);
   const mineById = byId(mine);
@@ -1141,7 +1141,7 @@ function mergeOrcadb(base2, outside, mine) {
   }
   const extras = [];
   const keys = /* @__PURE__ */ new Set([...Object.keys(mine), ...Object.keys(outside)]);
-  const own = (doc3, key) => Object.hasOwn(doc3, key) ? doc3[key] : void 0;
+  const own = (doc4, key) => Object.hasOwn(doc4, key) ? doc4[key] : void 0;
   for (const key of keys) {
     if (docKeys.includes(key)) continue;
     const source = equal(own(mine, key), own(base2, key)) ? outside : mine;
@@ -1645,6 +1645,142 @@ function checked(event) {
   return event.currentTarget.checked;
 }
 
+// src/editor/clipboard.ts
+function copyText(text) {
+  const textarea = document.createElement("textarea");
+  const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  textarea.value = text;
+  textarea.setAttribute("aria-hidden", "true");
+  textarea.tabIndex = -1;
+  Object.assign(textarea.style, { position: "fixed", inset: "0 auto auto -10000px", opacity: "0" });
+  document.body.append(textarea);
+  textarea.focus();
+  textarea.select();
+  let copied = false;
+  try {
+    copied = document.execCommand("copy");
+  } catch {
+    copied = false;
+  } finally {
+    textarea.remove();
+    previous?.focus();
+  }
+  return copied;
+}
+
+// src/editor/dialogs/state.ts
+var dialogState = y3(null);
+var toastItems = y3([]);
+var passwordCanSave = y3(true);
+var nextToastId = 1;
+function addToast(message, kind = "info") {
+  const id = nextToastId++;
+  toastItems.value = [...toastItems.value, { id, message, kind }];
+  setTimeout(() => {
+    toastItems.value = toastItems.value.filter((item) => item.id !== id);
+  }, 4e3);
+}
+
+// src/editor/dialogs/with-password.ts
+function isPasswordError(error) {
+  const code2 = error?.code;
+  return code2 === "needs_password" || code2 === "auth_failed";
+}
+async function runWithPassword(conn, run, ask, setPassword) {
+  try {
+    return await run();
+  } catch (error) {
+    if (!isPasswordError(error)) throw error;
+    const answer = await ask(conn, error.code);
+    if (!answer) throw error;
+    await setPassword(conn, answer.password, answer.save);
+    return run();
+  }
+}
+
+// src/editor/dialogs/index.ts
+var confirmDialog = (options) => new Promise((resolve) => {
+  dialogState.value = { kind: "confirm", options, resolve };
+});
+function passwordDialog(options) {
+  return new Promise((resolve) => {
+    dialogState.value = { kind: "password", ...options, resolve };
+  });
+}
+var toast = (message, kind = "info") => addToast(message, kind);
+var askPassword = async (conn, reason) => {
+  try {
+    const local = await request("conn.getLocal", { connId: conn.id });
+    passwordCanSave.value = local.secretsProtection === "os-keyring";
+  } catch {
+    passwordCanSave.value = false;
+  }
+  return passwordDialog({ connName: conn.name, reason });
+};
+var setSessionPassword = async (conn, password, save) => {
+  await request("conn.setSessionPassword", { connId: conn.id, password, save });
+};
+var withPassword = (conn, run) => runWithPassword(conn, run, askPassword, setSessionPassword);
+
+// src/editor/app/services.ts
+var services = {
+  request,
+  onEvent,
+  notify: toast,
+  confirm: confirmDialog,
+  saveAs: (options) => orca.files ? orca.files.saveAs({ suggestedName: options.suggestedName, mimeType: options.mimeType, data: options.data }) : Promise.resolve({ status: "cancelled" }),
+  withPassword,
+  copyText
+};
+
+// src/shared/format.ts
+var hexBytes = Array.from({ length: 256 }, (_4, byte) => byte.toString(16).padStart(2, "0"));
+function toHex(bytes) {
+  const blocks = [];
+  for (let start = 0; start < bytes.length; start += 4096) {
+    const end = Math.min(start + 4096, bytes.length);
+    const block = new Array(end - start);
+    for (let i5 = start; i5 < end; i5++) block[i5 - start] = hexBytes[bytes[i5]];
+    blocks.push(block.join(""));
+  }
+  return blocks.join("");
+}
+function formatValueText(value2) {
+  if (value2 === null) return "";
+  if (value2 instanceof Uint8Array) return toHex(value2);
+  return String(value2);
+}
+function displayCell(cell) {
+  if (cell === null) return "NULL";
+  if (typeof cell !== "object") return String(cell);
+  return cell.t === "trunc" ? cell.text + "\u2026" : `<binary ${cell.size} bytes>`;
+}
+function toTsv(rows, header) {
+  const quote = (text) => /[\t\r\n"]/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
+  const lines = rows.map((row) => row.map((value2) => quote(formatValueText(value2))).join("	"));
+  if (header) lines.unshift(header.map(quote).join("	"));
+  return lines.join("\n");
+}
+
+// src/editor/shell/state.ts
+var activeConsoleTools = y3(null);
+var activeActivity = y3("database");
+var sidebarExpanded = y3(true);
+var explorerSnapshot = y3({ roots: [], state: {} });
+var gridInspectorSelection = y3(null);
+var activeCursor = y3(null);
+var activeResultStatus = y3({ tabId: "", rowCount: null, elapsedMs: null });
+var historyInsertRequest = y3(null);
+var inspectorOpenByTab = y3({});
+function setGridInspectorSelection(value2) {
+  gridInspectorSelection.value = value2;
+}
+function setInspectorOpen(tabId, open) {
+  inspectorOpenByTab.value = { ...inspectorOpenByTab.value, [tabId]: open };
+  void orca.storage.set(`ui:inspector:${tabId}`, open).catch(() => {
+  });
+}
+
 // src/editor/explorer/tree-model.ts
 function childTreeLevel(parentLevel) {
   return parentLevel + 1;
@@ -1697,6 +1833,34 @@ function Explorer({ services: services2, onAddConnection }) {
   const [width, setWidth] = d2(260);
   const [connStates, setConnStates] = d2({});
   const [focusedId, setFocusedId] = d2(null);
+  const [recentQueries, setRecentQueries] = d2([]);
+  const [recentOpen, setRecentOpen] = d2(true);
+  A2(() => {
+    explorerSnapshot.value = { roots, state };
+  }, [roots, state]);
+  A2(() => {
+    const refresh = () => setState({});
+    window.addEventListener("dbx:refresh-explorer", refresh);
+    return () => window.removeEventListener("dbx:refresh-explorer", refresh);
+  }, []);
+  A2(() => {
+    let alive = true;
+    const reload = () => {
+      void Promise.all(connections.map(async (conn) => {
+        const value2 = await orca.storage.get(`history:${conn.id}`).catch(() => null);
+        if (!Array.isArray(value2)) return [];
+        return value2.filter((entry) => typeof entry === "object" && entry !== null && typeof entry.sql === "string" && typeof entry.at === "string" && typeof entry.elapsedMs === "number" && typeof entry.ok === "boolean").map((entry) => ({ conn, ...entry }));
+      })).then((groups) => {
+        if (alive) setRecentQueries(groups.flat().sort((a5, b4) => Date.parse(b4.at) - Date.parse(a5.at)).slice(0, 3));
+      });
+    };
+    reload();
+    window.addEventListener("dbx:history-updated", reload);
+    return () => {
+      alive = false;
+      window.removeEventListener("dbx:history-updated", reload);
+    };
+  }, [connections.map((conn) => conn.id).join(":")]);
   A2(() => {
     let alive = true;
     void orca.storage.get("ui:explorerWidth").then((value2) => {
@@ -1750,7 +1914,7 @@ function Explorer({ services: services2, onAddConnection }) {
           { id: `${node.id}:foreign-keys`, label: "Foreign keys", kind: "group", connId: conn.id, schema: node.schema, name: node.name, objectKind: node.objectKind, collection: "foreignKeys" }
         ];
         preloaded = [
-          { group: children[0], children: result.columns.map((column) => ({ id: `${node.id}:column:${column.name}`, label: `${column.name}  ${column.type}`, kind: "detail", connId: conn.id, schema: node.schema, name: column.name, detailKind: "column" })) },
+          { group: children[0], children: result.columns.map((column) => ({ id: `${node.id}:column:${column.name}`, label: column.name, kind: "detail", connId: conn.id, schema: node.schema, name: column.name, detailKind: "column", columnType: column.type, isPrimaryKey: column.isPrimaryKey, isForeignKey: result.foreignKeys.some((key) => key.columns.includes(column.name)) })) },
           { group: children[1], children: result.indexes.map((index) => ({ id: `${node.id}:index:${index.name}`, label: `${index.name} (${index.columns.join(", ")})`, kind: "detail", connId: conn.id, schema: node.schema, name: index.name, detailKind: "index" })) },
           { group: children[2], children: result.foreignKeys.map((key) => ({ id: `${node.id}:fk:${key.name}`, label: `${key.name} \u2192 ${key.refSchema}.${key.refTable}`, kind: "detail", connId: conn.id, schema: node.schema, name: key.name, detailKind: "foreign-key" })) }
         ];
@@ -1761,7 +1925,7 @@ function Explorer({ services: services2, onAddConnection }) {
           children = result[node.collection].map((row) => objectNode(conn.id, node.schema, kind, row.name));
         } else if (node.name) {
           const result = await services2.withPassword(conn, () => services2.request("meta.columns", { conn, schema: node.schema, table: node.name }));
-          children = node.collection === "columns" ? result.columns.map((column) => ({ id: `${node.id}:${column.name}`, label: `${column.name}  ${column.type}`, kind: "detail", connId: conn.id, schema: node.schema, name: column.name, detailKind: "column" })) : node.collection === "indexes" ? result.indexes.map((index) => ({ id: `${node.id}:${index.name}`, label: `${index.name} (${index.columns.join(", ")})`, kind: "detail", connId: conn.id, schema: node.schema, name: index.name, detailKind: "index" })) : result.foreignKeys.map((key) => ({ id: `${node.id}:${key.name}`, label: `${key.name} \u2192 ${key.refSchema}.${key.refTable}`, kind: "detail", connId: conn.id, schema: node.schema, name: key.name, detailKind: "foreign-key" }));
+          children = node.collection === "columns" ? result.columns.map((column) => ({ id: `${node.id}:${column.name}`, label: column.name, kind: "detail", connId: conn.id, schema: node.schema, name: column.name, detailKind: "column", columnType: column.type, isPrimaryKey: column.isPrimaryKey, isForeignKey: result.foreignKeys.some((key) => key.columns.includes(column.name)) })) : node.collection === "indexes" ? result.indexes.map((index) => ({ id: `${node.id}:${index.name}`, label: `${index.name} (${index.columns.join(", ")})`, kind: "detail", connId: conn.id, schema: node.schema, name: index.name, detailKind: "index" })) : result.foreignKeys.map((key) => ({ id: `${node.id}:${key.name}`, label: `${key.name} \u2192 ${key.refSchema}.${key.refTable}`, kind: "detail", connId: conn.id, schema: node.schema, name: key.name, detailKind: "foreign-key" }));
         } else children = [];
       } else {
         children = node.children ?? [];
@@ -1846,10 +2010,19 @@ function Explorer({ services: services2, onAddConnection }) {
   }
   const visibleRoots = filterNodes(roots, state, filter);
   const connectionStatus = (id) => connStates[id]?.state ?? "idle";
+  function openRecentQuery(connId, sql2) {
+    let tab = tabs.value.find((item) => item.kind === "console" && item.connId === connId);
+    if (!tab) tab = newConsole(connId);
+    activeTabId.value = tab.id;
+    historyInsertRequest.value = { consoleId: tab.consoleId, sql: sql2, nonce: Date.now() };
+    activeActivity.value = "database";
+    sidebarExpanded.value = true;
+  }
   return /* @__PURE__ */ a4("aside", { class: "explorer", style: { width: `${width}px` }, "aria-label": "Database explorer", children: [
     /* @__PURE__ */ a4("div", { class: "explorer-toolbar", children: [
+      /* @__PURE__ */ a4("span", { class: "explorer-title", children: "DATABASE" }),
       /* @__PURE__ */ a4("button", { type: "button", class: "icon-button", "aria-label": "Add connection", title: "Add connection", disabled: readOnlyDoc.value, onClick: onAddConnection, children: "\uFF0B" }),
-      /* @__PURE__ */ a4("button", { type: "button", class: "icon-button", "aria-label": "Refresh all", title: "Refresh all", onClick: () => setState({}), children: "\u27F3" }),
+      /* @__PURE__ */ a4("button", { type: "button", class: "icon-button", "aria-label": "Refresh all", title: "Refresh all", onClick: () => window.dispatchEvent(new Event("dbx:refresh-explorer")), children: "\u27F3" }),
       /* @__PURE__ */ a4("input", { "aria-label": "Filter connections and objects", placeholder: "Filter", value: filter, onInput: (event) => setFilter(event.currentTarget.value) })
     ] }),
     connections.length === 0 ? /* @__PURE__ */ a4("div", { class: "explorer-empty", children: [
@@ -1886,6 +2059,16 @@ function Explorer({ services: services2, onAddConnection }) {
       event.preventDefault();
       setMenu({ x: event.clientX, y: event.clientY, node: node2 });
     }, onRetry: load, focusedId, setFocusedId }, node.id)) }),
+    /* @__PURE__ */ a4("section", { class: "recent-query-section", children: [
+      /* @__PURE__ */ a4("button", { type: "button", class: "recent-query-heading", "aria-expanded": recentOpen, onClick: () => setRecentOpen((value2) => !value2), children: [
+        /* @__PURE__ */ a4("span", { children: "RECENT QUERIES" }),
+        /* @__PURE__ */ a4("span", { "aria-hidden": "true", children: recentOpen ? "\u25BE" : "\u25B8" })
+      ] }),
+      recentOpen && (recentQueries.length ? recentQueries.map((entry, index) => /* @__PURE__ */ a4("button", { type: "button", class: "recent-query", title: entry.sql, onClick: () => openRecentQuery(entry.conn.id, entry.sql), children: [
+        /* @__PURE__ */ a4("span", { children: entry.sql.replace(/\s+/g, " ").trim().slice(0, 40) || "(empty query)" }),
+        /* @__PURE__ */ a4("time", { children: relativeTime(entry.at) })
+      ] }, `${entry.conn.id}:${entry.at}:${index}`)) : /* @__PURE__ */ a4("div", { class: "recent-query-empty", children: "No recent queries" }))
+    ] }),
     /* @__PURE__ */ a4("div", { class: "explorer-resizer", role: "separator", "aria-orientation": "vertical", "aria-label": "Resize explorer", onPointerDown: (event) => {
       const startX = event.clientX, startWidth = width;
       let finalWidth = startWidth;
@@ -1943,6 +2126,11 @@ function TreeBranch(props) {
           /* @__PURE__ */ a4("span", { class: "tree-caret", children: expandable ? expanded ? "\u25BE" : "\u25B8" : "\xB7" }),
           node.kind === "connection" && /* @__PURE__ */ a4("span", { class: `connection-dot ${connectionColor(node.connId)}` }),
           /* @__PURE__ */ a4("span", { class: `tree-label ${node.kind}`, children: node.label }),
+          node.columnType && /* @__PURE__ */ a4("span", { class: "tree-column-meta", children: [
+            /* @__PURE__ */ a4("span", { class: "tree-column-type", children: node.columnType }),
+            node.isPrimaryKey && /* @__PURE__ */ a4("span", { children: "PK" }),
+            node.isForeignKey && /* @__PURE__ */ a4("span", { children: "FK" })
+          ] }),
           node.kind === "connection" && /* @__PURE__ */ a4("span", { class: "driver-label", children: driverName(node.connId) }),
           node.kind === "connection" && props.connState && props.connState !== "idle" && /* @__PURE__ */ a4("span", { class: `connection-status ${props.connState}`, title: props.connState, children: props.connState === "connected" ? "\u25CF" : props.connState === "error" ? "!" : "\u25CC" }),
           node.kind === "connection" && isReadOnly(node.connId) && /* @__PURE__ */ a4("span", { title: "Read only", "aria-label": "Read only", children: "\u{1F512}" }),
@@ -1979,18 +2167,13 @@ function driverName(id) {
 function isReadOnly(id) {
   return Boolean(doc.value.connections.find((conn) => conn.id === id)?.readOnly);
 }
-
-// src/editor/dialogs/state.ts
-var dialogState = y3(null);
-var toastItems = y3([]);
-var passwordCanSave = y3(true);
-var nextToastId = 1;
-function addToast(message, kind = "info") {
-  const id = nextToastId++;
-  toastItems.value = [...toastItems.value, { id, message, kind }];
-  setTimeout(() => {
-    toastItems.value = toastItems.value.filter((item) => item.id !== id);
-  }, 4e3);
+function relativeTime(at) {
+  const elapsed = Math.max(0, Date.now() - Date.parse(at));
+  if (!Number.isFinite(elapsed)) return "";
+  if (elapsed < 6e4) return "now";
+  if (elapsed < 36e5) return `${Math.floor(elapsed / 6e4)}m`;
+  if (elapsed < 864e5) return `${Math.floor(elapsed / 36e5)}h`;
+  return `${Math.floor(elapsed / 864e5)}d`;
 }
 
 // src/editor/dialogs/Dialogs.tsx
@@ -2049,80 +2232,21 @@ function Dialogs() {
   ] });
 }
 
-// src/editor/clipboard.ts
-function copyText(text) {
-  const textarea = document.createElement("textarea");
-  const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  textarea.value = text;
-  textarea.setAttribute("aria-hidden", "true");
-  textarea.tabIndex = -1;
-  Object.assign(textarea.style, { position: "fixed", inset: "0 auto auto -10000px", opacity: "0" });
-  document.body.append(textarea);
-  textarea.focus();
-  textarea.select();
-  let copied = false;
-  try {
-    copied = document.execCommand("copy");
-  } catch {
-    copied = false;
-  } finally {
-    textarea.remove();
-    previous?.focus();
-  }
-  return copied;
+// src/editor/keyboard.ts
+function isOrcaSaveShortcut(event) {
+  return (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s";
 }
-
-// src/editor/dialogs/with-password.ts
-function isPasswordError(error) {
-  const code2 = error?.code;
-  return code2 === "needs_password" || code2 === "auth_failed";
+function isMacOSPlatform() {
+  return typeof navigator !== "undefined" && navigator.platform.toLowerCase().startsWith("mac");
 }
-async function runWithPassword(conn, run, ask, setPassword) {
-  try {
-    return await run();
-  } catch (error) {
-    if (!isPasswordError(error)) throw error;
-    const answer = await ask(conn, error.code);
-    if (!answer) throw error;
-    await setPassword(conn, answer.password, answer.save);
-    return run();
-  }
+function handleCloseTabShortcut(event, activeInnerTabId, closeTab2, isMacOS = isMacOSPlatform()) {
+  const hasMod = isMacOS ? event.metaKey : event.ctrlKey;
+  if (event.key.toLowerCase() !== "w" || !hasMod || event.altKey || !activeInnerTabId) return false;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  closeTab2(activeInnerTabId);
+  return true;
 }
-
-// src/editor/dialogs/index.ts
-var confirmDialog = (options) => new Promise((resolve) => {
-  dialogState.value = { kind: "confirm", options, resolve };
-});
-function passwordDialog(options) {
-  return new Promise((resolve) => {
-    dialogState.value = { kind: "password", ...options, resolve };
-  });
-}
-var toast = (message, kind = "info") => addToast(message, kind);
-var askPassword = async (conn, reason) => {
-  try {
-    const local = await request("conn.getLocal", { connId: conn.id });
-    passwordCanSave.value = local.secretsProtection === "os-keyring";
-  } catch {
-    passwordCanSave.value = false;
-  }
-  return passwordDialog({ connName: conn.name, reason });
-};
-var setSessionPassword = async (conn, password, save) => {
-  await request("conn.setSessionPassword", { connId: conn.id, password, save });
-};
-var withPassword = (conn, run) => runWithPassword(conn, run, askPassword, setSessionPassword);
-
-// src/editor/app/services.ts
-var services = {
-  request,
-  onEvent,
-  notify: toast,
-  confirm: confirmDialog,
-  saveAs: (options) => orca.files ? orca.files.saveAs({ suggestedName: options.suggestedName, mimeType: options.mimeType, data: options.data }) : Promise.resolve({ status: "cancelled" }),
-  withPassword,
-  copyText
-};
 
 // src/shared/sql/scanner.ts
 function isSpace(char) {
@@ -2430,22 +2554,6 @@ function statementsAt(sql2, dialect2, selection) {
     previous = statement;
   }
   return previous === void 0 ? [] : [previous];
-}
-
-// src/editor/keyboard.ts
-function isOrcaSaveShortcut(event) {
-  return (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s";
-}
-function isMacOSPlatform() {
-  return typeof navigator !== "undefined" && navigator.platform.toLowerCase().startsWith("mac");
-}
-function handleCloseTabShortcut(event, activeInnerTabId, closeTab2, isMacOS = isMacOSPlatform()) {
-  const hasMod = isMacOS ? event.metaKey : event.ctrlKey;
-  if (event.key.toLowerCase() !== "w" || !hasMod || event.altKey || !activeInnerTabId) return false;
-  event.preventDefault();
-  event.stopImmediatePropagation();
-  closeTab2(activeInnerTabId);
-  return true;
 }
 
 // src/editor/console/keyboard.ts
@@ -5071,11 +5179,11 @@ var ChangeSet = class _ChangeSet extends ChangeDesc {
   Apply the changes to a document, returning the modified
   document.
   */
-  apply(doc3) {
-    if (this.length != doc3.length)
+  apply(doc4) {
+    if (this.length != doc4.length)
       throw new RangeError("Applying change set to a document with the wrong length");
-    iterChanges(this, (fromA, toA, fromB, _toB, text) => doc3 = doc3.replace(fromB, fromB + (toA - fromA), text), false);
-    return doc3;
+    iterChanges(this, (fromA, toA, fromB, _toB, text) => doc4 = doc4.replace(fromB, fromB + (toA - fromA), text), false);
+    return doc4;
   }
   mapDesc(other, before = false) {
     return mapSet(this, other, before, true);
@@ -5086,7 +5194,7 @@ var ChangeSet = class _ChangeSet extends ChangeDesc {
   be used to go from the document created by the changes back to
   the document as it existed before the changes.
   */
-  invert(doc3) {
+  invert(doc4) {
     let sections = this.sections.slice(), inserted = [];
     for (let i5 = 0, pos = 0; i5 < sections.length; i5 += 2) {
       let len = sections[i5], ins = sections[i5 + 1];
@@ -5096,7 +5204,7 @@ var ChangeSet = class _ChangeSet extends ChangeDesc {
         let index = i5 >> 1;
         while (inserted.length < index)
           inserted.push(Text.empty);
-        inserted.push(len ? doc3.slice(pos, pos + len) : Text.empty);
+        inserted.push(len ? doc4.slice(pos, pos + len) : Text.empty);
       }
       pos += len;
     }
@@ -6528,9 +6636,9 @@ function makeCategorizer(wordChars) {
   };
 }
 var EditorState = class _EditorState {
-  constructor(config, doc3, selection, values, computeSlot, tr) {
+  constructor(config, doc4, selection, values, computeSlot, tr) {
     this.config = config;
-    this.doc = doc3;
+    this.doc = doc4;
     this.selection = selection;
     this.values = values;
     this.status = config.statusTemplate.slice();
@@ -6728,12 +6836,12 @@ var EditorState = class _EditorState {
   */
   static create(config = {}) {
     let configuration = Configuration.resolve(config.extensions || [], /* @__PURE__ */ new Map());
-    let doc3 = config.doc instanceof Text ? config.doc : Text.of((config.doc || "").split(configuration.staticFacet(_EditorState.lineSeparator) || DefaultSplit));
+    let doc4 = config.doc instanceof Text ? config.doc : Text.of((config.doc || "").split(configuration.staticFacet(_EditorState.lineSeparator) || DefaultSplit));
     let selection = !config.selection ? EditorSelection.single(0) : config.selection instanceof EditorSelection ? config.selection : EditorSelection.single(config.selection.anchor, config.selection.head);
-    checkSelection(selection, doc3.length);
+    checkSelection(selection, doc4.length);
     if (!configuration.staticFacet(allowMultipleSelections))
       selection = selection.asSingle();
-    return new _EditorState(configuration, doc3, selection, configuration.dynamicSlots.map(() => null), (state, slot) => slot.create(state), null);
+    return new _EditorState(configuration, doc4, selection, configuration.dynamicSlots.map(() => null), (state, slot) => slot.create(state), null);
   }
   /**
   The size (in columns) of a tab in the document, determined by
@@ -7820,14 +7928,14 @@ function splitSelector(selector) {
 var adoptedSet = /* @__PURE__ */ new Map();
 var StyleSet = class {
   constructor(root2, nonce) {
-    let doc3 = root2.ownerDocument || root2, win = doc3.defaultView;
+    let doc4 = root2.ownerDocument || root2, win = doc4.defaultView;
     if (!root2.head && root2.adoptedStyleSheets && win.CSSStyleSheet) {
-      let adopted = adoptedSet.get(doc3);
+      let adopted = adoptedSet.get(doc4);
       if (adopted) return root2[SET] = adopted;
       this.sheet = new win.CSSStyleSheet();
-      adoptedSet.set(doc3, this);
+      adoptedSet.set(doc4, this);
     } else {
-      this.styleTag = doc3.createElement("style");
+      this.styleTag = doc4.createElement("style");
       if (nonce) this.styleTag.setAttribute("nonce", nonce);
     }
     this.modules = [];
@@ -8498,10 +8606,10 @@ function getScale(elt, rect) {
   return { scaleX, scaleY };
 }
 function scrollRectIntoView(dom, rect, margins, side, x3, y5, xMargin, yMargin, ltr) {
-  let doc3 = dom.ownerDocument, win = doc3.defaultView || window;
+  let doc4 = dom.ownerDocument, win = doc4.defaultView || window;
   for (let cur = dom, stop = false; cur && !stop; ) {
     if (isElt(cur)) {
-      let bounding, top2 = cur == doc3.body;
+      let bounding, top2 = cur == doc4.body;
       let scaleX = 1, scaleY = 1, xScroll = true, yScroll = true;
       if (top2) {
         bounding = windowRect(win);
@@ -8605,9 +8713,9 @@ function scrollRectIntoView(dom, rect, margins, side, x3, y5, xMargin, yMargin, 
   }
 }
 function scrollableParents(dom, getX = true) {
-  let doc3 = dom.ownerDocument, x3 = null, y5 = null;
+  let doc4 = dom.ownerDocument, x3 = null, y5 = null;
   for (let cur = dom.parentNode; cur; ) {
-    if (cur == doc3.body || (!getX || x3) && y5) {
+    if (cur == doc4.body || (!getX || x3) && y5) {
       break;
     } else if (isElt(cur)) {
       if (!y5 && cur.scrollHeight > cur.clientHeight && /scroll|auto/.test(getComputedStyle(cur).overflowY))
@@ -8707,7 +8815,7 @@ function getRoot(node) {
   }
   return null;
 }
-function atElementStart(doc3, selection) {
+function atElementStart(doc4, selection) {
   let node = selection.focusNode, offset = selection.focusOffset;
   if (!node || selection.anchorNode != node || selection.anchorOffset != offset)
     return false;
@@ -8723,7 +8831,7 @@ function atElementStart(doc3, selection) {
         node = prev;
         offset = maxOffset(node);
       }
-    } else if (node == doc3) {
+    } else if (node == doc4) {
       return true;
     } else {
       offset = domIndex(node);
@@ -10335,11 +10443,11 @@ var TileBuilder = class {
   }
 };
 var TextStream = class {
-  constructor(doc3) {
+  constructor(doc4) {
     this.skipCount = 0;
     this.text = "";
     this.textOff = 0;
-    this.cursor = doc3.iter();
+    this.cursor = doc4.iter();
   }
   skip(len) {
     if (this.textOff + len <= this.text.length) {
@@ -12446,9 +12554,9 @@ var MouseSelection = class {
     this.lastEvent = startEvent;
     this.scrollParents = scrollableParents(view.contentDOM);
     this.atoms = view.state.facet(atomicRanges).map((f5) => f5(view));
-    let doc3 = view.contentDOM.ownerDocument;
-    doc3.addEventListener("mousemove", this.move = this.move.bind(this));
-    doc3.addEventListener("mouseup", this.up = this.up.bind(this));
+    let doc4 = view.contentDOM.ownerDocument;
+    doc4.addEventListener("mousemove", this.move = this.move.bind(this));
+    doc4.addEventListener("mouseup", this.up = this.up.bind(this));
     this.extend = startEvent.shiftKey;
     this.multiple = view.state.facet(EditorState.allowMultipleSelections) && addsSelectionRange(view, startEvent);
     this.dragging = isInPrimarySelection(view, startEvent) && getClickType(startEvent) == 1 ? null : false;
@@ -12489,9 +12597,9 @@ var MouseSelection = class {
   }
   destroy() {
     this.setScrollSpeed(0, 0);
-    let doc3 = this.view.contentDOM.ownerDocument;
-    doc3.removeEventListener("mousemove", this.move);
-    doc3.removeEventListener("mouseup", this.up);
+    let doc4 = this.view.contentDOM.ownerDocument;
+    doc4.removeEventListener("mousemove", this.move);
+    doc4.removeEventListener("mouseup", this.up);
     this.view.inputState.mouseSelection = this.view.inputState.draggedContent = null;
   }
   setScrollSpeed(sx, sy) {
@@ -13010,12 +13118,12 @@ handlers.beforeinput = (view, event) => {
   return false;
 };
 var appliedFirefoxHack = /* @__PURE__ */ new Set();
-function firefoxCopyCutHack(doc3) {
-  if (!appliedFirefoxHack.has(doc3)) {
-    appliedFirefoxHack.add(doc3);
-    doc3.addEventListener("copy", () => {
+function firefoxCopyCutHack(doc4) {
+  if (!appliedFirefoxHack.has(doc4)) {
+    appliedFirefoxHack.add(doc4);
+    doc4.addEventListener("copy", () => {
     });
-    doc3.addEventListener("cut", () => {
+    doc4.addEventListener("cut", () => {
     });
   }
 }
@@ -13046,8 +13154,8 @@ var HeightOracle = class {
     let lines = 1 + Math.max(0, Math.ceil((length - this.lineLength) / Math.max(1, this.lineLength - 5)));
     return lines * this.lineHeight;
   }
-  setDoc(doc3) {
-    this.doc = doc3;
+  setDoc(doc4) {
+    this.doc = doc4;
     return this;
   }
   mustRefreshForWrapping(whiteSpace) {
@@ -13198,7 +13306,7 @@ var HeightMap = class _HeightMap {
     result.push(this);
   }
   applyChanges(decorations2, oldDoc, oracle, changes) {
-    let me = this, doc3 = oracle.doc;
+    let me = this, doc4 = oracle.doc;
     for (let i5 = changes.length - 1; i5 >= 0; i5--) {
       let { fromA, toA, fromB, toB } = changes[i5];
       let start = me.lineAt(fromA, QueryType.ByPosNoHeight, oracle.setDoc(oldDoc), 0, 0);
@@ -13214,7 +13322,7 @@ var HeightMap = class _HeightMap {
       }
       fromB += start.from - fromA;
       fromA = start.from;
-      let nodes = NodeBuilder.build(oracle.setDoc(doc3), decorations2, fromB, toB);
+      let nodes = NodeBuilder.build(oracle.setDoc(doc4), decorations2, fromB, toB);
       me = replace(me, me.replace(fromA, toA, nodes));
     }
     return me.updateHeight(oracle, 0);
@@ -13752,10 +13860,10 @@ var DecorationComparator2 = class {
 };
 function visiblePixelRange(dom, paddingTop) {
   let rect = dom.getBoundingClientRect();
-  let doc3 = dom.ownerDocument, win = doc3.defaultView || window;
+  let doc4 = dom.ownerDocument, win = doc4.defaultView || window;
   let left = Math.max(0, rect.left), right = Math.min(win.innerWidth, rect.right);
   let top2 = Math.max(0, rect.top), bottom = Math.min(win.innerHeight, rect.bottom);
-  for (let parent = dom.parentNode; parent && parent != doc3.body; ) {
+  for (let parent = dom.parentNode; parent && parent != doc4.body; ) {
     if (isElt(parent)) {
       let style = window.getComputedStyle(parent);
       if ((parent.scrollHeight > parent.clientHeight || parent.scrollWidth > parent.clientWidth) && style.overflow != "visible") {
@@ -18579,11 +18687,11 @@ var DocInput = class {
   /**
   Create an input object for the given document.
   */
-  constructor(doc3) {
-    this.doc = doc3;
+  constructor(doc4) {
+    this.doc = doc4;
     this.cursorPos = 0;
     this.string = "";
-    this.cursor = doc3.iter();
+    this.cursor = doc4.iter();
   }
   get length() {
     return this.doc.length;
@@ -21768,32 +21876,32 @@ function tokenBefore(tree) {
     cursor.moveTo(cursor.from, -1);
   return cursor.node;
 }
-function idName(doc3, node) {
-  let text = doc3.sliceString(node.from, node.to);
+function idName(doc4, node) {
+  let text = doc4.sliceString(node.from, node.to);
   let quoted = /^([`'"\[])(.*)([`'"\]])$/.exec(text);
   return quoted ? quoted[2] : text;
 }
 function plainID(node) {
   return node && (node.name == "Identifier" || node.name == "QuotedIdentifier");
 }
-function pathFor(doc3, id) {
+function pathFor(doc4, id) {
   if (id.name == "CompositeIdentifier") {
     let path = [];
     for (let ch = id.firstChild; ch; ch = ch.nextSibling)
       if (plainID(ch))
-        path.push(idName(doc3, ch));
+        path.push(idName(doc4, ch));
     return path;
   }
-  return [idName(doc3, id)];
+  return [idName(doc4, id)];
 }
-function parentsFor(doc3, node) {
+function parentsFor(doc4, node) {
   for (let path = []; ; ) {
     if (!node || node.name != ".")
       return path;
     let name2 = tokenBefore(node);
     if (!plainID(name2))
       return path;
-    path.unshift(idName(doc3, name2));
+    path.unshift(idName(doc4, name2));
     node = tokenBefore(name2);
   }
 }
@@ -21815,7 +21923,7 @@ function sourceContext(state, startPos) {
   }
 }
 var EndFrom = /* @__PURE__ */ new Set(/* @__PURE__ */ "where group having order union intersect except all distinct limit offset fetch for".split(" "));
-function getAliases(doc3, at) {
+function getAliases(doc4, at) {
   let statement;
   for (let parent = at; !statement; parent = parent.parent) {
     if (!parent)
@@ -21825,21 +21933,21 @@ function getAliases(doc3, at) {
   }
   let aliases = null;
   for (let scan = statement.firstChild, sawFrom = false, prevID = null; scan; scan = scan.nextSibling) {
-    let kw = scan.name == "Keyword" ? doc3.sliceString(scan.from, scan.to).toLowerCase() : null;
+    let kw = scan.name == "Keyword" ? doc4.sliceString(scan.from, scan.to).toLowerCase() : null;
     let alias = null;
     if (!sawFrom) {
       sawFrom = kw == "from";
     } else if (kw == "as" && prevID && plainID(scan.nextSibling)) {
-      alias = idName(doc3, scan.nextSibling);
+      alias = idName(doc4, scan.nextSibling);
     } else if (kw && EndFrom.has(kw)) {
       break;
     } else if (prevID && plainID(scan)) {
-      alias = idName(doc3, scan);
+      alias = idName(doc4, scan);
     }
     if (alias) {
       if (!aliases)
         aliases = /* @__PURE__ */ Object.create(null);
-      aliases[alias] = pathFor(doc3, prevID);
+      aliases[alias] = pathFor(doc4, prevID);
     }
     prevID = /Identifier$/.test(scan.name) ? scan : null;
   }
@@ -23439,23 +23547,23 @@ var FlattenedDoc = class _FlattenedDoc {
   get to() {
     return this.from + this.text.length;
   }
-  static get(doc3, from, to) {
-    let cached = flattened.get(doc3);
+  static get(doc4, from, to) {
+    let cached = flattened.get(doc4);
     if (!cached || cached.from >= to || cached.to <= from) {
-      let flat = new _FlattenedDoc(from, doc3.sliceString(from, to));
-      flattened.set(doc3, flat);
+      let flat = new _FlattenedDoc(from, doc4.sliceString(from, to));
+      flattened.set(doc4, flat);
       return flat;
     }
     if (cached.from == from && cached.to == to)
       return cached;
     let { text, from: cachedFrom } = cached;
     if (cachedFrom > from) {
-      text = doc3.sliceString(from, cachedFrom) + text;
+      text = doc4.sliceString(from, cachedFrom) + text;
       cachedFrom = from;
     }
     if (cached.to < to)
-      text += doc3.sliceString(cached.to, to);
-    flattened.set(doc3, new _FlattenedDoc(cachedFrom, text));
+      text += doc4.sliceString(cached.to, to);
+    flattened.set(doc4, new _FlattenedDoc(cachedFrom, text));
     return new _FlattenedDoc(from, text.slice(from - cachedFrom, to - cachedFrom));
   }
 };
@@ -23694,11 +23802,11 @@ function stringCursor(spec, state, from, to) {
     test = wrapStringTest(spec.test, state, test);
   return new SearchCursor(state.doc, spec.unquoted, from, to, spec.caseSensitive ? void 0 : (x3) => x3.toLowerCase(), test);
 }
-function stringWordTest(doc3, categorizer) {
+function stringWordTest(doc4, categorizer) {
   return (from, to, buf, bufPos) => {
     if (bufPos >= from || bufPos + buf.length <= to) {
       bufPos = Math.max(0, from - 2);
-      buf = doc3.sliceString(bufPos, Math.min(doc3.length, to + 2));
+      buf = doc4.sliceString(bufPos, Math.min(doc4.length, to + 2));
     }
     return (categorizer(charBefore(buf, from - bufPos)) != CharCategory.Word || categorizer(charAfter(buf, from - bufPos)) != CharCategory.Word) && (categorizer(charAfter(buf, to - bufPos)) != CharCategory.Word || categorizer(charBefore(buf, to - bufPos)) != CharCategory.Word);
   };
@@ -24296,12 +24404,19 @@ function SqlEditor(props) {
           ]),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) handlers2.current.onChange(update.state.doc.toString());
+            if (update.selectionSet || update.docChanged) {
+              const head = update.state.selection.main.head;
+              const line = update.state.doc.lineAt(head);
+              handlers2.current.onCursorChange?.(line.number, head - line.from + 1);
+            }
           })
         ]
       }),
       parent: host
     });
     props.controller.current = view;
+    const initialLine = view.state.doc.lineAt(view.state.selection.main.head);
+    handlers2.current.onCursorChange?.(initialLine.number, view.state.selection.main.head - initialLine.from + 1);
     return () => {
       props.controller.current = null;
       view.destroy();
@@ -24497,7 +24612,7 @@ function ConsoleTab(props) {
   const [elapsedTick, setElapsedTick] = d2(Date.now());
   const [errorPosition, setErrorPosition] = d2(null);
   const [outputError, setOutputError] = d2(null);
-  const [activeTab, setActiveTab] = d2("output");
+  const [activeTab2, setActiveTab] = d2("output");
   const [historyOpen, setHistoryOpen] = d2(false);
   const [historyEntries, setHistoryEntries] = d2([]);
   const [historySearch, setHistorySearch] = d2("");
@@ -24519,6 +24634,15 @@ function ConsoleTab(props) {
   const recordedJobsRef = T2(/* @__PURE__ */ new Set());
   const schemaRef = T2(null);
   const pollingRef = T2(null);
+  const runStatementRef = T2(() => {
+  });
+  const runScriptRef = T2(() => {
+  });
+  const cancelRef = T2(() => false);
+  const chooseSchemaRef = T2(() => {
+  });
+  const setMaxRowsRef = T2(() => {
+  });
   const readyRef = T2(ready);
   const sqlRef = T2(sqlText);
   const sessionResetNotifiedRef = T2(/* @__PURE__ */ new Set());
@@ -24546,8 +24670,10 @@ function ConsoleTab(props) {
   const isRunning = starting || jobState?.state === "running";
   const elapsedMs = isRunning && jobStartedAtRef.current > 0 ? Math.max(0, elapsedTick - jobStartedAtRef.current) : 0;
   const visibleHistory = w2(() => searchHistory(historyEntries, historySearch), [historyEntries, historySearch]);
+  const pendingHistoryInsert = historyInsertRequest.value;
   const saveHistory = (entries) => {
     setHistoryEntries(entries);
+    window.dispatchEvent(new Event("dbx:history-updated"));
     void orca.storage.set(`history:${conn.id}`, entries).catch((error) => {
       services2.notify(`Could not save query history: ${parseAppError(error).message}`, "error");
     });
@@ -24697,6 +24823,64 @@ function ConsoleTab(props) {
     }
     void launchQuery(target, maxRows);
   };
+  runStatementRef.current = () => run("statement");
+  runScriptRef.current = () => run("script");
+  cancelRef.current = cancel;
+  chooseSchemaRef.current = (value2) => {
+    void chooseSchema(value2);
+  };
+  setMaxRowsRef.current = (value2) => setMaxRows(normalizeMaxRows(value2));
+  const toolbarRun = b(() => runStatementRef.current(), []);
+  const toolbarRunScript = b(() => runScriptRef.current(), []);
+  const toolbarCancel = b(() => cancelRef.current(), []);
+  const toolbarChooseSchema = b((value2) => chooseSchemaRef.current(value2), []);
+  const toolbarSetMaxRows = b((value2) => setMaxRowsRef.current(value2), []);
+  const toolbarInsertSql = b((sql2, replace2 = false) => {
+    const view = editorRef.current;
+    if (!view) return;
+    const { from, to, head } = view.state.selection.main;
+    const change = replace2 ? { from: 0, to: view.state.doc.length, insert: sql2 } : { from, to, insert: sql2 };
+    const cursor = replace2 ? sql2.length : head + sql2.length;
+    view.dispatch({ changes: change, selection: { anchor: cursor, head: cursor }, scrollIntoView: true });
+    view.focus();
+  }, []);
+  A2(() => {
+    if (!props.isActive) {
+      if (activeConsoleTools.value?.consoleId === consoleId) activeConsoleTools.value = null;
+      return;
+    }
+    activeConsoleTools.value = {
+      conn,
+      consoleId,
+      schema,
+      schemas,
+      isRunning,
+      maxRows,
+      historyEntries,
+      run: toolbarRun,
+      runScript: toolbarRunScript,
+      cancel: toolbarCancel,
+      chooseSchema: toolbarChooseSchema,
+      setMaxRows: toolbarSetMaxRows,
+      insertSql: toolbarInsertSql
+    };
+    return () => {
+      if (activeConsoleTools.value?.consoleId === consoleId) activeConsoleTools.value = null;
+    };
+  }, [props.isActive, conn, consoleId, schema, schemas, isRunning, maxRows, toolbarRun, toolbarRunScript, toolbarCancel, toolbarChooseSchema, toolbarSetMaxRows, toolbarInsertSql]);
+  A2(() => {
+    if (!props.isActive) return;
+    const lastStatement = jobState?.statements.at(-1);
+    const lastRows = rowsResults.at(-1)?.outcome;
+    const rowCount = lastRows?.kind === "rows" ? lastRows.rowCount : null;
+    const finalElapsed = isRunning ? elapsedMs : outputError?.elapsedMs ?? lastStatement?.elapsedMs ?? null;
+    activeResultStatus.value = { tabId: props.tabId, rowCount, elapsedMs: finalElapsed };
+  }, [props.isActive, props.tabId, rowsResults, jobState, isRunning, elapsedMs, outputError]);
+  A2(() => {
+    if (!ready || pendingHistoryInsert?.consoleId !== consoleId || !pendingHistoryInsert) return;
+    toolbarInsertSql(pendingHistoryInsert.sql);
+    if (historyInsertRequest.value?.nonce === pendingHistoryInsert.nonce) historyInsertRequest.value = null;
+  }, [ready, consoleId, pendingHistoryInsert, toolbarInsertSql]);
   const runFetchAll = (statement) => {
     const statementText = jobSqlRef.current.slice(statement.range[0], statement.range[1]) || statement.sql;
     if (classify(statementText, dialect2) !== "read") return;
@@ -24899,21 +25083,18 @@ function ConsoleTab(props) {
     ),
     /* @__PURE__ */ a4("section", { class: "dbx-output-area", "aria-label": "Query output", children: [
       /* @__PURE__ */ a4("nav", { class: "dbx-result-tabs", "aria-label": "Results", children: [
-        /* @__PURE__ */ a4("button", { type: "button", class: activeTab === "output" ? "active" : "", onClick: () => setActiveTab("output"), children: "Output" }),
-        rowsResults.map((statement) => statement.outcome?.kind === "rows" && /* @__PURE__ */ a4(
+        rowsResults.map((statement, resultIndex) => statement.outcome?.kind === "rows" && /* @__PURE__ */ a4(
           "button",
           {
             type: "button",
-            class: activeTab === statement.outcome.resultId ? "active" : "",
+            class: activeTab2 === statement.outcome.resultId ? "active" : "",
             onClick: () => setActiveTab(statement.outcome?.kind === "rows" ? statement.outcome.resultId : "output"),
-            children: [
-              "Result ",
-              statement.index + 1
-            ]
+            children: resultIndex === 0 ? `RESULT \xB7 ${formatRowCount(statement.outcome.rowCount)}` : `RESULT ${resultIndex + 1} \xB7 ${formatRowCount(statement.outcome.rowCount)}`
           }
-        ))
+        )),
+        /* @__PURE__ */ a4("button", { type: "button", class: activeTab2 === "output" ? "active" : "", onClick: () => setActiveTab("output"), children: "MESSAGES" })
       ] }),
-      activeTab === "output" ? /* @__PURE__ */ a4("div", { class: "dbx-output-log", "aria-live": "polite", children: [
+      activeTab2 === "output" ? /* @__PURE__ */ a4("div", { class: "dbx-output-log", "aria-live": "polite", children: [
         jobState?.sessionReset && /* @__PURE__ */ a4("p", { class: "dbx-session-warning", children: "The database session was reopened; session state was reset." }),
         jobState?.statements.map((statement) => statement.outcome && /* @__PURE__ */ a4(OutputLine, { statement, at: jobStartedAtRef.current }, statement.index)),
         outputError && /* @__PURE__ */ a4("div", { class: "dbx-output-line is-error", children: [
@@ -24928,9 +25109,10 @@ function ConsoleTab(props) {
         ] }),
         !jobState?.statements.length && !outputError && !isRunning && /* @__PURE__ */ a4("p", { class: "dbx-empty-output", children: "Run a SQL statement to see its output." })
       ] }) : rowsResults.map((statement) => {
-        if (statement.outcome?.kind !== "rows" || statement.outcome.resultId !== activeTab) return null;
+        if (statement.outcome?.kind !== "rows" || statement.outcome.resultId !== activeTab2) return null;
         const result = statement.outcome;
         return /* @__PURE__ */ a4("div", { class: "dbx-result-view", children: props.renderResult({
+          tabId: props.tabId,
           resultId: result.resultId,
           columns: result.columns,
           rowCount: result.rowCount,
@@ -24980,7 +25162,10 @@ function ConsoleTab(props) {
         },
         onRunStatement: () => run("statement"),
         onRunScript: () => run("script"),
-        onCancel: cancel
+        onCancel: cancel,
+        onCursorChange: (line, column) => {
+          if (props.isActive) activeCursor.value = { tabId: props.tabId, line, column };
+        }
       }
     )
   ] });
@@ -25108,35 +25293,6 @@ async function runExport(services2, input, suggestedName) {
     if (errorCode(error) !== "not_permitted") throw error;
     return { state: "ready", ...metadata, save };
   }
-}
-
-// src/shared/format.ts
-var hexBytes = Array.from({ length: 256 }, (_4, byte) => byte.toString(16).padStart(2, "0"));
-function toHex(bytes) {
-  const blocks = [];
-  for (let start = 0; start < bytes.length; start += 4096) {
-    const end = Math.min(start + 4096, bytes.length);
-    const block = new Array(end - start);
-    for (let i5 = start; i5 < end; i5++) block[i5 - start] = hexBytes[bytes[i5]];
-    blocks.push(block.join(""));
-  }
-  return blocks.join("");
-}
-function formatValueText(value2) {
-  if (value2 === null) return "";
-  if (value2 instanceof Uint8Array) return toHex(value2);
-  return String(value2);
-}
-function displayCell(cell) {
-  if (cell === null) return "NULL";
-  if (typeof cell !== "object") return String(cell);
-  return cell.t === "trunc" ? cell.text + "\u2026" : `<binary ${cell.size} bytes>`;
-}
-function toTsv(rows, header) {
-  const quote = (text) => /[\t\r\n"]/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
-  const lines = rows.map((row) => row.map((value2) => quote(formatValueText(value2))).join("	"));
-  if (header) lines.unshift(header.map(quote).join("	"));
-  return lines.join("\n");
 }
 
 // src/editor/grid/gridLogic.ts
@@ -25903,6 +26059,14 @@ function Grid(props) {
     setWidthData({ source, widths: next });
   };
   const rowValues = activeRow === null ? void 0 : rows.get(activeRow);
+  A2(() => {
+    props.onSelectionChange?.({
+      rowIndex: activeRow,
+      columnIndex: activeRow === null ? null : activeCol,
+      columns: source.columns,
+      ...rowValues ? { row: rowValues } : {}
+    });
+  }, [props.onSelectionChange, activeRow, activeCol, rowValues, source.columns]);
   const selectedColumnIndexesForStatus = selectedColumnIndexes(selection, source.columns.length);
   const selectionRowCount = selectedRows(selection, Math.max(rowCount, loadedEnd)).length;
   const aggregate = w2(() => {
@@ -26141,7 +26305,7 @@ function ResultGrid(props) {
       }).catch((error) => props.services.notify(error instanceof Error ? error.message : String(error), "error"));
     }, children: "Save\u2026" })
   ] });
-  return /* @__PURE__ */ a4(Grid, { source, sort, onSortChange: setSort, filter, onFilterChange: setFilter, services: props.services, toolbar, rowCountLabel: props.truncated ? (count) => `${count.toLocaleString()} of ${props.rowCount.toLocaleString()}+ rows (truncated)` : void 0, onExport: exportResult });
+  return /* @__PURE__ */ a4(Grid, { source, sort, onSortChange: setSort, filter, onFilterChange: setFilter, services: props.services, toolbar, rowCountLabel: props.truncated ? (count) => `${count.toLocaleString()} of ${props.rowCount.toLocaleString()}+ rows (truncated)` : void 0, onExport: exportResult, onSelectionChange: props.isActive ? props.onSelectionChange : void 0 });
 }
 
 // src/editor/table/TableTab.tsx
@@ -26165,6 +26329,9 @@ function TableTab(props) {
   }), [filter, where]);
   const currentCount = T2(count);
   currentCount.current = count;
+  A2(() => {
+    if (props.isActive) activeResultStatus.value = { tabId: props.tabId, rowCount: count?.exact ? count.count : null, elapsedMs: null };
+  }, [props.isActive, props.tabId, count]);
   A2(() => {
     let active = true;
     setCount(null);
@@ -26274,7 +26441,7 @@ function TableTab(props) {
       countError,
       /* @__PURE__ */ a4("button", { type: "button", onClick: () => setRefreshVersion((version) => version + 1), children: "Retry count" })
     ] }),
-    /* @__PURE__ */ a4(Grid, { source, sort, onSortChange: setSort, filter, onFilterChange: setFilter, services: props.services, toolbar, onExport: exportTable })
+    /* @__PURE__ */ a4(Grid, { source, sort, onSortChange: setSort, filter, onFilterChange: setFilter, services: props.services, toolbar, onExport: exportTable, onSelectionChange: props.isActive ? props.onSelectionChange : void 0 })
   ] });
 }
 
@@ -26293,18 +26460,26 @@ function ConnectionView(props) {
   return props.tab.kind === "connection" ? /* @__PURE__ */ a4(ConnectionForm, { tab: props.tab, conn: props.conn, services: props.services }) : /* @__PURE__ */ a4(PendingTab, { tab: props.tab });
 }
 function ConsoleView(props) {
+  const onSelectionChange = b((selection) => {
+    setGridInspectorSelection(props.isActive ? { ...selection, tabId: props.tab.id } : null);
+  }, [props.tab.id, props.isActive]);
   return props.tab.kind === "console" ? /* @__PURE__ */ a4(
     ConsoleTab,
     {
+      tabId: props.tab.id,
+      isActive: props.isActive,
       conn: props.conn,
       consoleId: props.tab.consoleId,
       services: props.services,
-      renderResult: (result) => /* @__PURE__ */ a4(ResultGrid, { ...result, services: props.services })
+      renderResult: (result) => /* @__PURE__ */ a4(ResultGrid, { ...result, tabId: props.tab.id, isActive: props.isActive, onSelectionChange, services: props.services })
     }
   ) : /* @__PURE__ */ a4(PendingTab, { tab: props.tab });
 }
 function TableView(props) {
-  return props.tab.kind === "table" ? /* @__PURE__ */ a4(TableTab, { conn: props.conn, schema: props.tab.schema, table: props.tab.table, services: props.services }) : /* @__PURE__ */ a4(PendingTab, { tab: props.tab });
+  const onSelectionChange = b((selection) => {
+    setGridInspectorSelection(props.isActive ? { ...selection, tabId: props.tab.id } : null);
+  }, [props.tab.id, props.isActive]);
+  return props.tab.kind === "table" ? /* @__PURE__ */ a4(TableTab, { tabId: props.tab.id, isActive: props.isActive, onSelectionChange, conn: props.conn, schema: props.tab.schema, table: props.tab.table, services: props.services }) : /* @__PURE__ */ a4(PendingTab, { tab: props.tab });
 }
 var tabViews = {
   console: ConsoleView,
@@ -26313,11 +26488,594 @@ var tabViews = {
   connection: ConnectionView
 };
 
-// src/editor/app/App.tsx
-function App() {
+// src/editor/shell/logic.ts
+var ACTIVITY_REGISTRY = [
+  { id: "database", label: "Database explorer", icon: "database" },
+  { id: "history", label: "Query history", icon: "history" }
+];
+function buildPaletteIndex(tabs2, connections, roots, treeState) {
+  const items = tabs2.map((tab) => ({
+    id: `tab:${tab.id}`,
+    kind: "tab",
+    label: tab.title,
+    detail: `${tab.kind} \xB7 ${connections.find((conn) => conn.id === tab.connId)?.name ?? ""}`,
+    tabId: tab.id
+  }));
+  const visit = (nodes) => {
+    for (const node of nodes) {
+      if (node.kind === "object" && node.connId && node.schema && node.name && node.objectKind) {
+        const kind = node.objectKind === "table" ? "table" : "view";
+        items.push({
+          id: `object:${node.id}`,
+          kind,
+          label: node.name,
+          detail: `${connections.find((conn) => conn.id === node.connId)?.name ?? ""} \xB7 ${node.schema} \xB7 ${node.objectKind}`,
+          connId: node.connId,
+          schema: node.schema,
+          name: node.name,
+          objectKind: node.objectKind
+        });
+      }
+      visit(treeState[node.id]?.children ?? node.children ?? []);
+    }
+  };
+  visit(roots);
+  const commands = [
+    ["new-console", "New console", "Create a SQL console"],
+    ["add-connection", "Add connection", "Create a database connection"],
+    ["refresh", "Refresh", "Reload the database explorer"],
+    ["toggle-inspector", "Toggle inspector", "Show or hide the inspector"],
+    ["run", "Run", "Run the active console statement"],
+    ["close-tab", "Close tab", "Close the active editor tab"]
+  ];
+  items.push(...commands.map(([command2, label, detail]) => ({
+    id: `command:${command2}`,
+    kind: "command",
+    label,
+    detail,
+    command: command2
+  })));
+  return items;
+}
+function subsequenceScore(query, target) {
+  let cursor = 0;
+  let score = 0;
+  let previous = -2;
+  for (const char of query) {
+    const found = target.indexOf(char, cursor);
+    if (found < 0) return null;
+    score += found === previous + 1 ? 8 : Math.max(1, 6 - (found - cursor));
+    if (found === 0 || /[\s._:/-]/.test(target[found - 1] ?? "")) score += 5;
+    previous = found;
+    cursor = found + 1;
+  }
+  return score - Math.max(0, target.length - query.length) * 0.02;
+}
+function filterPaletteIndex(items, query) {
+  const tokens2 = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  if (!tokens2.length) return [...items];
+  return items.map((item, index) => {
+    const label = item.label.toLocaleLowerCase();
+    const detail = item.detail.toLocaleLowerCase();
+    let total = 0;
+    for (const token of tokens2) {
+      const labelScore = subsequenceScore(token, label);
+      const detailScore = subsequenceScore(token, detail);
+      if (labelScore === null && detailScore === null) return null;
+      total += Math.max(labelScore ?? -Infinity, detailScore === null ? -Infinity : detailScore - 5);
+    }
+    return { item, index, score: total };
+  }).filter((result) => result !== null).sort((left, right) => right.score - left.score || left.index - right.index).map((result) => result.item);
+}
+function isInspectorOpen(state, tabId) {
+  return tabId ? state[tabId] ?? true : false;
+}
+function toggleInspector(state, tabId) {
+  if (!tabId) return { ...state };
+  return { ...state, [tabId]: !isInspectorOpen(state, tabId) };
+}
+var driverLabels = { postgres: "PostgreSQL", mysql: "MySQL", oracle: "Oracle" };
+function statusBarContent(input) {
+  const connection = input.connectionName ? [input.connectionName, input.driver ? driverLabels[input.driver] : null, input.serverVersion].filter(Boolean).join(" \xB7 ") : null;
+  const resultParts = [];
+  if (input.rowCount !== null && input.rowCount !== void 0) resultParts.push(`${input.rowCount.toLocaleString()} rows`);
+  if (input.elapsedMs !== null && input.elapsedMs !== void 0 && input.elapsedMs >= 0) resultParts.push(`${input.elapsedMs} ms`);
+  return {
+    connection,
+    schema: input.schema || null,
+    transaction: input.transactionMode || "Tx: Auto",
+    cursor: input.line && input.column ? `Ln ${input.line}, Col ${input.column}` : null,
+    result: resultParts.length ? resultParts.join(" \xB7 ") : null
+  };
+}
+
+// src/editor/shell/WorkspaceShell.tsx
+var svg = (name2) => {
+  if (name2 === "database") return /* @__PURE__ */ a4("svg", { viewBox: "0 0 24 24", "aria-hidden": "true", children: [
+    /* @__PURE__ */ a4("ellipse", { cx: "12", cy: "5", rx: "8", ry: "3" }),
+    /* @__PURE__ */ a4("path", { d: "M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" })
+  ] });
+  if (name2 === "history") return /* @__PURE__ */ a4("svg", { viewBox: "0 0 24 24", "aria-hidden": "true", children: [
+    /* @__PURE__ */ a4("circle", { cx: "12", cy: "12", r: "9" }),
+    /* @__PURE__ */ a4("path", { d: "M12 7v5l3 2M4 5v4h4" })
+  ] });
+  if (name2 === "search") return /* @__PURE__ */ a4("svg", { viewBox: "0 0 24 24", "aria-hidden": "true", children: [
+    /* @__PURE__ */ a4("circle", { cx: "11", cy: "11", r: "7" }),
+    /* @__PURE__ */ a4("path", { d: "m20 20-4-4" })
+  ] });
+  if (name2 === "inspector") return /* @__PURE__ */ a4("svg", { viewBox: "0 0 24 24", "aria-hidden": "true", children: [
+    /* @__PURE__ */ a4("rect", { x: "3", y: "4", width: "18", height: "16", rx: "2" }),
+    /* @__PURE__ */ a4("path", { d: "M15 4v16" })
+  ] });
+  return /* @__PURE__ */ a4("svg", { viewBox: "0 0 24 24", "aria-hidden": "true", children: /* @__PURE__ */ a4("path", { d: "m9 18 6-6-6-6" }) });
+};
+function connectionClass(conn) {
+  return conn?.color ? `connection-dot ${conn.color}` : "connection-dot";
+}
+function driverLabel(conn) {
+  if (!conn) return "No connection";
+  return conn.driver === "postgres" ? "PostgreSQL" : conn.driver === "mysql" ? "MySQL" : "Oracle";
+}
+function activeTab() {
+  return tabs.value.find((tab) => tab.id === activeTabId.value);
+}
+function activeConnectionId() {
+  return activeTab()?.connId ?? activeConsoleTools.value?.conn.id ?? doc.value.connections[0]?.id ?? null;
+}
+function workspaceKey() {
+  return tabStorageKey(doc.value.connections.map((conn) => conn.id));
+}
+function inspectorKey(tabId) {
+  return `${workspaceKey()}:${tabId}`;
+}
+function closeAndFocus(id) {
+  closeTab(id);
+  requestAnimationFrame(() => {
+    const nextTab = activeTabId.value;
+    document.getElementById(nextTab ? `tab-${nextTab}` : "tab-add")?.focus();
+  });
+}
+function TopToolbar({ onAddConnection }) {
   const connections = doc.value.connections;
+  const current = activeTab();
+  const selectedConnId = activeConnectionId();
+  const conn = connections.find((item) => item.id === selectedConnId);
+  const consoleTools = activeConsoleTools.value;
+  const isConsole = current?.kind === "console" && Boolean(consoleTools && consoleTools.conn.id === current.connId);
+  const inspectorOpen = isInspectorOpen(inspectorOpenByTab.value, current ? inspectorKey(current.id) : null);
+  function selectConnection(connId) {
+    const existing = tabs.value.find((tab) => tab.kind === "console" && tab.connId === connId);
+    if (existing) activeTabId.value = existing.id;
+    else newConsole(connId);
+  }
+  function toggleCurrentInspector() {
+    if (!current) return;
+    const key = inspectorKey(current.id);
+    setInspectorOpen(key, toggleInspector(inspectorOpenByTab.value, key)[key] ?? true);
+  }
+  return /* @__PURE__ */ a4("header", { class: "ide-toolbar", children: [
+    /* @__PURE__ */ a4("div", { class: "ide-brand", "aria-label": "DB Explorer database workspace", children: [
+      /* @__PURE__ */ a4("span", { class: "ide-brand-mark", children: "DB" }),
+      /* @__PURE__ */ a4("span", { class: "ide-brand-copy", children: [
+        /* @__PURE__ */ a4("strong", { children: "DB Explorer" }),
+        /* @__PURE__ */ a4("small", { children: "Database workspace" })
+      ] })
+    ] }),
+    /* @__PURE__ */ a4("span", { class: "ide-toolbar-divider", "aria-hidden": "true" }),
+    /* @__PURE__ */ a4("label", { class: "toolbar-select connection-picker", children: [
+      /* @__PURE__ */ a4("span", { class: connectionClass(conn), "aria-hidden": "true" }),
+      /* @__PURE__ */ a4("select", { "aria-label": "Connection", value: selectedConnId ?? "", disabled: !connections.length, onChange: (event) => selectConnection(event.currentTarget.value), children: [
+        !connections.length && /* @__PURE__ */ a4("option", { value: "", children: "No connection" }),
+        connections.map((item) => /* @__PURE__ */ a4("option", { value: item.id, children: [
+          item.name,
+          " \xB7 ",
+          driverLabel(item)
+        ] }, item.id))
+      ] })
+    ] }),
+    /* @__PURE__ */ a4("label", { class: "toolbar-select schema-picker", children: /* @__PURE__ */ a4("select", { "aria-label": "Schema", value: consoleTools?.schema ?? (current?.kind === "table" || current?.kind === "ddl" ? current.schema : ""), disabled: !isConsole || !consoleTools?.schemas.length, onChange: (event) => consoleTools?.chooseSchema(event.currentTarget.value), children: [
+      !consoleTools?.schemas.length && /* @__PURE__ */ a4("option", { value: "", children: current?.kind === "table" || current?.kind === "ddl" ? current.schema : "Schema" }),
+      consoleTools?.schemas.map((item) => /* @__PURE__ */ a4("option", { value: item.name, children: item.name }, item.name))
+    ] }) }),
+    conn?.readOnly ? /* @__PURE__ */ a4("span", { class: "toolbar-mode readonly", children: "Read only" }) : /* @__PURE__ */ a4("span", { class: "toolbar-mode", children: "Tx: Auto" }),
+    /* @__PURE__ */ a4("div", { class: "toolbar-spacer" }),
+    /* @__PURE__ */ a4("button", { type: "button", class: "command-trigger", id: "command-trigger", "aria-label": "Open command palette", onClick: () => window.dispatchEvent(new Event("dbx:open-palette")), children: [
+      svg("search"),
+      /* @__PURE__ */ a4("span", { children: "Search tables, run commands" }),
+      /* @__PURE__ */ a4("kbd", { children: isMacOSPlatform() ? "\u2318K" : "Ctrl+K" })
+    ] }),
+    /* @__PURE__ */ a4("button", { type: "button", class: "ide-run primary", disabled: !isConsole || consoleTools?.isRunning, onClick: () => consoleTools?.run(), title: "Run statement (Mod+Enter)", children: "\u25B6 Run" }),
+    /* @__PURE__ */ a4("button", { type: "button", class: "ide-run-secondary", disabled: !isConsole || consoleTools?.isRunning, onClick: () => consoleTools?.runScript(), title: "Run script (Shift+Mod+Enter)", children: "Script" }),
+    isConsole && consoleTools?.isRunning && /* @__PURE__ */ a4("button", { type: "button", class: "ide-cancel", onClick: () => consoleTools.cancel(), children: "Cancel" }),
+    isConsole && consoleTools && /* @__PURE__ */ a4("label", { class: "max-rows-picker", children: [
+      /* @__PURE__ */ a4("span", { children: "Rows" }),
+      /* @__PURE__ */ a4("select", { "aria-label": "Maximum result rows", value: consoleTools.maxRows, onChange: (event) => consoleTools.setMaxRows(Number(event.currentTarget.value)), children: LIMITS.maxRowsChoices.map((value2) => /* @__PURE__ */ a4("option", { value: value2, children: value2.toLocaleString() }, value2)) })
+    ] }),
+    current && /* @__PURE__ */ a4("button", { type: "button", class: `icon-button inspector-toggle ${inspectorOpen ? "is-active" : ""}`, "aria-label": "Toggle inspector", "aria-pressed": inspectorOpen, title: "Toggle inspector", onClick: toggleCurrentInspector, children: svg("inspector") }),
+    readOnlyDoc.value && /* @__PURE__ */ a4("span", { class: "readonly-banner", children: "Document is read only" }),
+    !connections.length && /* @__PURE__ */ a4("button", { type: "button", class: "ide-add-first", disabled: readOnlyDoc.value, onClick: onAddConnection, children: "\uFF0B Add connection" })
+  ] });
+}
+function ActivitySidebar({ services: services2, onAddConnection }) {
+  const [history2, setHistory] = d2([]);
+  const connections = doc.value.connections;
+  const currentActivity = activeActivity.value;
+  const expanded = sidebarExpanded.value;
   A2(() => {
-    void restoreTabs();
+    let alive = true;
+    const reload = () => {
+      void Promise.all(connections.map(async (conn) => {
+        const value2 = await orca.storage.get(`history:${conn.id}`).catch(() => null);
+        if (!Array.isArray(value2)) return [];
+        return value2.filter((entry) => typeof entry === "object" && entry !== null && typeof entry.sql === "string" && typeof entry.at === "string" && typeof entry.elapsedMs === "number" && typeof entry.ok === "boolean").map((entry) => ({ conn, ...entry }));
+      })).then((groups) => {
+        if (alive) setHistory(groups.flat().sort((a5, b4) => Date.parse(b4.at) - Date.parse(a5.at)));
+      });
+    };
+    reload();
+    window.addEventListener("dbx:history-updated", reload);
+    if (window.matchMedia("(max-width: 900px)").matches) sidebarExpanded.value = false;
+    return () => {
+      alive = false;
+      window.removeEventListener("dbx:history-updated", reload);
+    };
+  }, [connections.map((conn) => conn.id).join(":")]);
+  const chooseActivity = (id) => {
+    if (currentActivity === id) sidebarExpanded.value = !expanded;
+    else {
+      activeActivity.value = id;
+      sidebarExpanded.value = true;
+    }
+  };
+  function reopenHistory(connId, sql2) {
+    let consoleTab = tabs.value.find((tab) => tab.kind === "console" && tab.connId === connId);
+    if (!consoleTab) consoleTab = newConsole(connId);
+    activeTabId.value = consoleTab.id;
+    historyInsertRequest.value = { consoleId: consoleTab.consoleId, sql: sql2, nonce: Date.now() };
+    activeActivity.value = "database";
+    sidebarExpanded.value = true;
+  }
+  return /* @__PURE__ */ a4("div", { class: "workspace-navigation", "data-expanded": expanded ? "true" : "false", children: [
+    /* @__PURE__ */ a4("nav", { class: "activity-bar", role: "tablist", "aria-label": "Workspace views", children: [
+      ACTIVITY_REGISTRY.map((item) => /* @__PURE__ */ a4("button", { type: "button", role: "tab", "aria-label": item.label, "aria-selected": currentActivity === item.id, title: item.label, class: `activity-button ${currentActivity === item.id ? "active" : ""}`, onClick: () => chooseActivity(item.id), children: [
+        svg(item.icon),
+        /* @__PURE__ */ a4("span", { class: "activity-active-indicator" })
+      ] }, item.id)),
+      /* @__PURE__ */ a4("div", { class: "activity-spacer" }),
+      /* @__PURE__ */ a4("button", { type: "button", class: "activity-button add-connection-activity", "aria-label": "Add connection", title: "Add connection", disabled: readOnlyDoc.value, onClick: onAddConnection, children: "\uFF0B" })
+    ] }),
+    /* @__PURE__ */ a4("aside", { class: "workspace-sidebar", "aria-label": currentActivity === "database" ? "Database explorer" : "Query history", children: [
+      /* @__PURE__ */ a4("div", { hidden: currentActivity !== "database", children: /* @__PURE__ */ a4(Explorer, { services: services2, onAddConnection }) }),
+      /* @__PURE__ */ a4("div", { class: "history-sidebar", hidden: currentActivity !== "history", children: [
+        /* @__PURE__ */ a4("header", { class: "sidebar-heading", children: [
+          /* @__PURE__ */ a4("span", { children: "QUERY HISTORY" }),
+          /* @__PURE__ */ a4("span", { children: history2.length })
+        ] }),
+        !history2.length ? /* @__PURE__ */ a4("div", { class: "sidebar-empty", children: "Queries run in a console will appear here." }) : /* @__PURE__ */ a4("div", { class: "history-list", "aria-label": "Query history list", children: history2.map((entry, index) => /* @__PURE__ */ a4("button", { type: "button", class: "history-entry", onClick: () => reopenHistory(entry.conn.id, entry.sql), title: entry.sql, children: [
+          /* @__PURE__ */ a4("span", { class: "history-entry-sql", children: shortSql2(entry.sql) }),
+          /* @__PURE__ */ a4("span", { class: "history-entry-meta", children: [
+            /* @__PURE__ */ a4("span", { class: entry.ok ? "history-ok" : "history-error", children: entry.ok ? "Success" : "Error" }),
+            /* @__PURE__ */ a4("span", { children: entry.conn.name }),
+            /* @__PURE__ */ a4("time", { children: relativeTime2(entry.at) })
+          ] })
+        ] }, `${entry.conn.id}:${entry.at}:${index}`)) })
+      ] })
+    ] })
+  ] });
+}
+function shortSql2(sql2) {
+  return sql2.replace(/\s+/g, " ").trim().slice(0, 90) || "(empty query)";
+}
+function relativeTime2(at) {
+  const age = Math.max(0, Date.now() - Date.parse(at));
+  if (!Number.isFinite(age)) return "";
+  if (age < 6e4) return "now";
+  if (age < 36e5) return `${Math.floor(age / 6e4)}m`;
+  if (age < 864e5) return `${Math.floor(age / 36e5)}h`;
+  return `${Math.floor(age / 864e5)}d`;
+}
+function EditorWorkspace({ onAddConnection, services: services2 }) {
+  const connections = doc.value.connections;
+  const values = tabs.value;
+  const activeId = activeTabId.value;
+  const current = values.find((tab) => tab.id === activeId);
+  const currentConn = connections.find((conn) => conn.id === current?.connId);
+  function renderTab(tab) {
+    if (tab.kind === "connection" && !tab.connId) return /* @__PURE__ */ a4("div", { class: "empty-view", children: [
+      /* @__PURE__ */ a4("h1", { children: "New connection" }),
+      /* @__PURE__ */ a4("button", { class: "primary", onClick: onAddConnection, children: "Create connection" })
+    ] });
+    const conn = connections.find((item) => item.id === tab.connId);
+    if (!conn) return /* @__PURE__ */ a4("div", { class: "empty-view", children: [
+      /* @__PURE__ */ a4("h1", { children: "Connection unavailable" }),
+      /* @__PURE__ */ a4("p", { children: "This tab belongs to a connection that no longer exists." })
+    ] });
+    const View = tabViews[tab.kind];
+    return View ? /* @__PURE__ */ a4(View, { tab, conn, services: services2, isActive: tab.id === activeId }) : null;
+  }
+  return /* @__PURE__ */ a4("main", { class: "editor-workspace", children: [
+    /* @__PURE__ */ a4("div", { class: "tab-strip", role: "tablist", "aria-label": "Open database views", children: [
+      /* @__PURE__ */ a4("div", { class: "tab-list-scroll", children: values.map((tab) => /* @__PURE__ */ a4("div", { class: `tab-chip ${activeId === tab.id ? "active" : ""}`, role: "presentation", onAuxClick: (event) => {
+        if (event.button === 1) {
+          event.preventDefault();
+          closeAndFocus(tab.id);
+        }
+      }, children: [
+        /* @__PURE__ */ a4("button", { type: "button", id: `tab-${tab.id}`, role: "tab", "aria-controls": `panel-${tab.id}`, "aria-selected": activeId === tab.id, onClick: () => {
+          activeTabId.value = tab.id;
+        }, title: tab.title, children: [
+          /* @__PURE__ */ a4("span", { class: `tab-kind tab-kind-${tab.kind}`, "aria-hidden": "true", children: tab.kind === "console" ? "\u203A_" : tab.kind === "table" ? "\u25A6" : tab.kind === "ddl" ? "{ }" : "\u2699" }),
+          /* @__PURE__ */ a4("span", { class: "tab-title", children: tab.title })
+        ] }),
+        /* @__PURE__ */ a4("button", { class: "tab-close", type: "button", "aria-label": `Close ${tab.title}`, title: isMacOSPlatform() ? "Close tab (\u21E7\u2318W)" : "Close tab (Ctrl+Shift+W)", onClick: (event) => {
+          event.stopPropagation();
+          closeAndFocus(tab.id);
+        }, children: "\xD7" })
+      ] }, tab.id)) }),
+      connections.length > 0 && /* @__PURE__ */ a4("button", { id: "tab-add", class: "icon-button tab-add", type: "button", "aria-label": "Add connection", title: "Add connection", onClick: onAddConnection, disabled: readOnlyDoc.value, children: "\uFF0B" })
+    ] }),
+    /* @__PURE__ */ a4("div", { class: "editor-breadcrumb", "aria-label": "Current location", children: [
+      currentConn && /* @__PURE__ */ a4($, { children: [
+        /* @__PURE__ */ a4("span", { children: [
+          currentConn.name,
+          " \xB7 ",
+          driverLabel(currentConn)
+        ] }),
+        /* @__PURE__ */ a4("span", { "aria-hidden": "true", children: "\u203A" })
+      ] }),
+      (current?.kind === "table" || current?.kind === "ddl") && /* @__PURE__ */ a4($, { children: [
+        /* @__PURE__ */ a4("span", { children: current.schema }),
+        /* @__PURE__ */ a4("span", { "aria-hidden": "true", children: "\u203A" }),
+        /* @__PURE__ */ a4("strong", { children: current.kind === "table" ? current.table : current.name })
+      ] }),
+      current?.kind === "console" && /* @__PURE__ */ a4("strong", { children: current.title }),
+      current?.kind === "connection" && /* @__PURE__ */ a4("strong", { children: current.title })
+    ] }),
+    /* @__PURE__ */ a4("div", { class: "tab-content", children: values.length > 0 ? values.map((tab) => /* @__PURE__ */ a4("div", { class: "tab-panel", id: `panel-${tab.id}`, role: "tabpanel", "aria-labelledby": `tab-${tab.id}`, hidden: activeId !== tab.id, children: renderTab(tab) }, tab.id)) : /* @__PURE__ */ a4("div", { class: "tab-panel", children: /* @__PURE__ */ a4("div", { class: "empty-view", children: [
+      /* @__PURE__ */ a4("div", { class: "empty-glyph", children: "\u25C8" }),
+      /* @__PURE__ */ a4("h1", { children: "Choose a database object" }),
+      /* @__PURE__ */ a4("p", { children: "Open a table, view its DDL, or start a console from the explorer." }),
+      /* @__PURE__ */ a4("button", { type: "button", onClick: onAddConnection, disabled: readOnlyDoc.value, children: "Add connection" })
+    ] }) }) })
+  ] });
+}
+function InspectorPanel({ services: services2 }) {
+  const current = activeTab();
+  const key = current ? inspectorKey(current.id) : null;
+  const opened = isInspectorOpen(inspectorOpenByTab.value, key);
+  const [activePanel, setActivePanel] = d2("record");
+  const [ddl2, setDdl] = d2(null);
+  const [loading, setLoading] = d2(false);
+  const connections = doc.value.connections;
+  const conn = connections.find((item) => item.id === current?.connId);
+  const selection = gridInspectorSelection.value?.tabId === current?.id ? gridInspectorSelection.value : null;
+  const selectedColumn = selection?.columnIndex === null || selection?.columnIndex === void 0 ? null : selection.columns[selection.columnIndex] ?? null;
+  const object = current?.kind === "table" ? { schema: current.schema, name: current.table, objectKind: "table" } : current?.kind === "ddl" ? { schema: current.schema, name: current.name, objectKind: current.objectKind } : null;
+  const ddlKey = object && conn ? `${conn.id}:${object.schema}:${object.name}:${object.objectKind}` : "";
+  A2(() => {
+    if (!current || !key) return;
+    let alive = true;
+    void orca.storage.get(`ui:inspector:${key}`).then((value2) => {
+      if (alive && typeof value2 === "boolean") inspectorOpenByTab.value = { ...inspectorOpenByTab.value, [key]: value2 };
+    }).catch(() => {
+    });
+    return () => {
+      alive = false;
+    };
+  }, [key]);
+  A2(() => {
+    if (activePanel !== "ddl" || !object || !conn) return;
+    if (ddl2?.key === ddlKey) return;
+    let alive = true;
+    setLoading(true);
+    setDdl(null);
+    void services2.withPassword(conn, () => services2.request("meta.ddl", { conn, schema: object.schema, name: object.name, kind: object.objectKind })).then((result) => {
+      if (alive) setDdl({ key: ddlKey, text: result.ddl });
+    }).catch((error) => {
+      if (alive) setDdl({ key: ddlKey, text: "", error: error instanceof Error ? error.message : String(error) });
+    }).finally(() => {
+      if (alive) setLoading(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [activePanel, conn?.id, ddlKey]);
+  if (!current || !opened) return null;
+  const row = selection?.row;
+  const titleForTab = activePanel === "record" ? "Record" : activePanel === "column" ? "Column" : "DDL";
+  return /* @__PURE__ */ a4("aside", { class: "inspector-panel", "aria-label": "Inspector", children: [
+    /* @__PURE__ */ a4("div", { class: "inspector-tabs", role: "tablist", "aria-label": "Inspector views", children: [
+      ["record", "column", "ddl"].map((panel) => /* @__PURE__ */ a4("button", { type: "button", role: "tab", "aria-selected": activePanel === panel, class: activePanel === panel ? "active" : "", onClick: () => setActivePanel(panel), children: panel === "record" ? "Record" : panel === "column" ? "Column" : "DDL" }, panel)),
+      /* @__PURE__ */ a4("button", { type: "button", class: "icon-button inspector-close", "aria-label": "Hide inspector", title: "Hide inspector", onClick: () => key && setInspectorOpen(key, false), children: "\xD7" })
+    ] }),
+    /* @__PURE__ */ a4("div", { class: "inspector-content", children: [
+      activePanel === "record" && (row && selection ? /* @__PURE__ */ a4($, { children: [
+        /* @__PURE__ */ a4("h2", { children: [
+          "Row ",
+          selection.rowIndex + 1
+        ] }),
+        selection.columns.map((column, index) => /* @__PURE__ */ a4("label", { class: "inspector-field", children: [
+          /* @__PURE__ */ a4("span", { children: [
+            column.name,
+            " \xB7 ",
+            column.type
+          ] }),
+          /* @__PURE__ */ a4("input", { readOnly: true, "aria-label": `${column.name} \xB7 ${column.type}`, value: displayCell(row[index] ?? null) })
+        ] }, `${column.name}:${index}`))
+      ] }) : /* @__PURE__ */ a4("div", { class: "inspector-empty", children: [
+        /* @__PURE__ */ a4("strong", { children: "No row selected" }),
+        /* @__PURE__ */ a4("span", { children: "Select a row in the result grid to inspect its values." })
+      ] })),
+      activePanel === "column" && (selectedColumn ? /* @__PURE__ */ a4($, { children: [
+        /* @__PURE__ */ a4("h2", { children: selectedColumn.name }),
+        /* @__PURE__ */ a4("dl", { class: "inspector-meta", children: [
+          /* @__PURE__ */ a4("div", { children: [
+            /* @__PURE__ */ a4("dt", { children: "Type" }),
+            /* @__PURE__ */ a4("dd", { children: selectedColumn.type })
+          ] }),
+          /* @__PURE__ */ a4("div", { children: [
+            /* @__PURE__ */ a4("dt", { children: "Nullable" }),
+            /* @__PURE__ */ a4("dd", { children: selectedColumn.nullable === void 0 ? "Unknown" : selectedColumn.nullable ? "Yes" : "No" })
+          ] }),
+          /* @__PURE__ */ a4("div", { children: [
+            /* @__PURE__ */ a4("dt", { children: "Primary key" }),
+            /* @__PURE__ */ a4("dd", { children: selectedColumn.isPrimaryKey ? "Yes" : "No" })
+          ] })
+        ] })
+      ] }) : /* @__PURE__ */ a4("div", { class: "inspector-empty", children: [
+        /* @__PURE__ */ a4("strong", { children: "No column selected" }),
+        /* @__PURE__ */ a4("span", { children: "Select a cell to inspect its column metadata." })
+      ] })),
+      activePanel === "ddl" && (!object ? /* @__PURE__ */ a4("div", { class: "inspector-empty", children: [
+        /* @__PURE__ */ a4("strong", { children: "No table selected" }),
+        /* @__PURE__ */ a4("span", { children: "Open a table or DDL tab to inspect its definition." })
+      ] }) : loading ? /* @__PURE__ */ a4("p", { class: "loading-line", children: [
+        /* @__PURE__ */ a4("span", { class: "spinner" }),
+        " Loading DDL\u2026"
+      ] }) : ddl2?.error ? /* @__PURE__ */ a4("div", { class: "error-panel", role: "alert", children: ddl2.error }) : ddl2?.key === ddlKey ? /* @__PURE__ */ a4("pre", { class: "inspector-ddl", children: ddl2.text }) : /* @__PURE__ */ a4("div", { class: "inspector-empty", children: [
+        /* @__PURE__ */ a4("strong", { children: "DDL not loaded" }),
+        /* @__PURE__ */ a4("span", { children: "Select this tab to load the current object's DDL." })
+      ] })),
+      /* @__PURE__ */ a4("span", { class: "inspector-active-tab", "aria-hidden": "true", children: titleForTab })
+    ] }, `${current.id}:${activePanel}`)
+  ] });
+}
+function StatusBar() {
+  const current = activeTab();
+  const conn = doc.value.connections.find((item) => item.id === current?.connId);
+  const tools = activeConsoleTools.value;
+  const metrics = activeResultStatus.value.tabId === current?.id ? activeResultStatus.value : null;
+  const cursor = activeCursor.value?.tabId === current?.id ? activeCursor.value : null;
+  const content2 = statusBarContent({
+    connectionName: conn?.name,
+    driver: conn?.driver,
+    schema: tools && conn && tools.conn.id === conn.id ? tools.schema : current?.kind === "table" || current?.kind === "ddl" ? current.schema : null,
+    transactionMode: conn?.readOnly ? "Read only" : "Tx: Auto",
+    line: cursor?.line,
+    column: cursor?.column,
+    rowCount: metrics?.rowCount,
+    elapsedMs: metrics?.elapsedMs
+  });
+  return /* @__PURE__ */ a4("footer", { class: "ide-statusbar", children: [
+    conn && /* @__PURE__ */ a4("span", { class: "status-connection", title: `${conn.name} \xB7 ${driverLabel(conn)}`, children: [
+      /* @__PURE__ */ a4("i", { class: connectionClass(conn) }),
+      content2.connection
+    ] }),
+    content2.schema && /* @__PURE__ */ a4("span", { class: "status-segment", children: content2.schema }),
+    content2.transaction && /* @__PURE__ */ a4("span", { class: "status-segment", children: content2.transaction }),
+    /* @__PURE__ */ a4("span", { class: "status-spacer" }),
+    content2.cursor && /* @__PURE__ */ a4("span", { class: "status-segment", children: content2.cursor }),
+    content2.result && /* @__PURE__ */ a4("span", { class: "status-segment", children: content2.result })
+  ] });
+}
+function CommandPalette({ onAddConnection }) {
+  const [open, setOpen] = d2(false);
+  const [query, setQuery] = d2("");
+  const [activeIndex, setActiveIndex] = d2(0);
+  const input = T2(null);
+  const items = w2(() => buildPaletteIndex(tabs.value, doc.value.connections, explorerSnapshot.value.roots, explorerSnapshot.value.state), [tabs.value, doc.value.connections, explorerSnapshot.value]);
+  const filtered = w2(() => filterPaletteIndex(items, query), [items, query]);
+  function close() {
+    setOpen(false);
+    setQuery("");
+    requestAnimationFrame(() => document.getElementById("command-trigger")?.focus());
+  }
+  A2(() => {
+    const onOpen = () => {
+      setOpen(true);
+      setActiveIndex(0);
+      requestAnimationFrame(() => input.current?.focus());
+    };
+    const onKey = (event) => {
+      const mod = isMacOSPlatform() ? event.metaKey : event.ctrlKey;
+      if (mod && event.key.toLowerCase() === "k" && !event.altKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(true);
+        setActiveIndex(0);
+        requestAnimationFrame(() => input.current?.focus());
+      } else if (open && event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+      }
+    };
+    window.addEventListener("dbx:open-palette", onOpen);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("dbx:open-palette", onOpen);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [open]);
+  A2(() => setActiveIndex((index) => Math.min(index, Math.max(0, filtered.length - 1))), [filtered.length]);
+  function activate(item) {
+    if (item.kind === "tab" && item.tabId) activeTabId.value = item.tabId;
+    else if ((item.kind === "table" || item.kind === "view") && item.connId && item.schema && item.name && item.objectKind) {
+      if (item.objectKind === "table") openTab({ kind: "table", id: `table:${item.connId}:${item.schema}:${item.name}`, connId: item.connId, schema: item.schema, table: item.name, title: item.name });
+      else openTab({ kind: "ddl", id: `ddl:${item.connId}:${item.schema}:${item.name}:${item.objectKind}`, connId: item.connId, schema: item.schema, name: item.name, objectKind: item.objectKind, title: `DDL: ${item.name}` });
+      activeActivity.value = "database";
+      sidebarExpanded.value = true;
+    } else if (item.kind === "command") {
+      if (item.command === "new-console") {
+        const connId = activeConnectionId() ?? doc.value.connections[0]?.id;
+        if (connId) newConsole(connId);
+      } else if (item.command === "add-connection") onAddConnection();
+      else if (item.command === "refresh") window.dispatchEvent(new Event("dbx:refresh-explorer"));
+      else if (item.command === "toggle-inspector") {
+        const tab = activeTab();
+        if (tab) {
+          const key = inspectorKey(tab.id);
+          setInspectorOpen(key, toggleInspector(inspectorOpenByTab.value, key)[key] ?? true);
+        }
+      } else if (item.command === "run") activeConsoleTools.value?.run();
+      else if (item.command === "close-tab" && activeTabId.value) closeAndFocus(activeTabId.value);
+    }
+    close();
+  }
+  if (!open) return null;
+  return /* @__PURE__ */ a4("div", { class: "palette-backdrop", onMouseDown: (event) => {
+    if (event.target === event.currentTarget) close();
+  }, children: /* @__PURE__ */ a4("section", { class: "command-palette", role: "dialog", "aria-modal": "true", "aria-label": "Command palette", children: [
+    /* @__PURE__ */ a4("label", { class: "palette-search", children: [
+      svg("search"),
+      /* @__PURE__ */ a4("input", { ref: input, "aria-label": "Search tabs, tables, and commands", value: query, onInput: (event) => {
+        setQuery(event.currentTarget.value);
+        setActiveIndex(0);
+      }, onKeyDown: (event) => {
+        if (event.key === "ArrowDown") {
+          event.preventDefault();
+          setActiveIndex((index) => Math.min(filtered.length - 1, index + 1));
+        } else if (event.key === "ArrowUp") {
+          event.preventDefault();
+          setActiveIndex((index) => Math.max(0, index - 1));
+        } else if (event.key === "Enter" && filtered[activeIndex]) {
+          event.preventDefault();
+          activate(filtered[activeIndex]);
+        }
+      }, placeholder: "Search tables, tabs, and commands\u2026" }),
+      /* @__PURE__ */ a4("kbd", { children: "ESC" })
+    ] }),
+    /* @__PURE__ */ a4("div", { class: "palette-results", role: "listbox", "aria-label": "Search results", children: [
+      !filtered.length && /* @__PURE__ */ a4("div", { class: "palette-empty", children: "No matching tabs, loaded objects, or commands." }),
+      filtered.map((item, index) => /* @__PURE__ */ a4("button", { type: "button", role: "option", "aria-selected": index === activeIndex, class: index === activeIndex ? "selected" : "", onMouseEnter: () => setActiveIndex(index), onClick: () => activate(item), children: [
+        /* @__PURE__ */ a4("span", { class: `palette-kind ${item.kind}`, children: item.kind === "tab" ? "TAB" : item.kind === "command" ? "CMD" : item.kind.toUpperCase() }),
+        /* @__PURE__ */ a4("span", { class: "palette-item-copy", children: [
+          /* @__PURE__ */ a4("strong", { children: item.label }),
+          /* @__PURE__ */ a4("small", { children: item.detail })
+        ] }),
+        index === activeIndex && /* @__PURE__ */ a4("span", { class: "palette-enter", children: "\u21B5" })
+      ] }, item.id))
+    ] }),
+    /* @__PURE__ */ a4("footer", { children: [
+      /* @__PURE__ */ a4("span", { children: "\u2191\u2193 Navigate" }),
+      /* @__PURE__ */ a4("span", { children: "\u21B5 Open" }),
+      /* @__PURE__ */ a4("span", { children: "Esc Close" })
+    ] })
+  ] }) });
+}
+function WorkspaceShell({ services: services2, onAddConnection }) {
+  const syncError = docSyncError.value;
+  A2(() => {
     const isMacOS = isMacOSPlatform();
     const onKeyDown = (event) => {
       const activeInnerTabId = tabs.value.some((tab) => tab.id === activeTabId.value) ? activeTabId.value : null;
@@ -26326,98 +27084,40 @@ function App() {
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
+  return /* @__PURE__ */ a4("div", { class: "app-shell ide-shell", children: [
+    /* @__PURE__ */ a4(TopToolbar, { onAddConnection }),
+    syncError && /* @__PURE__ */ a4("div", { class: "error-panel workspace-sync-error", role: "alert", children: /* @__PURE__ */ a4("p", { children: syncError }) }),
+    /* @__PURE__ */ a4("div", { class: "workspace-body", children: [
+      /* @__PURE__ */ a4(ActivitySidebar, { services: services2, onAddConnection }),
+      /* @__PURE__ */ a4(EditorWorkspace, { onAddConnection, services: services2 }),
+      /* @__PURE__ */ a4(InspectorPanel, { services: services2 })
+    ] }),
+    /* @__PURE__ */ a4(StatusBar, {}),
+    /* @__PURE__ */ a4(CommandPalette, { onAddConnection }),
+    /* @__PURE__ */ a4(Dialogs, {})
+  ] });
+}
+
+// src/editor/app/App.tsx
+function App() {
+  const invalidDocument = docError.value;
+  A2(() => {
+    void restoreTabs();
+  }, []);
   function addConnection() {
     if (readOnlyDoc.value) return;
     const conn = makeConnection();
     updateDoc((draft) => ({ ...draft, connections: [...draft.connections, conn] }));
     openTab({ kind: "connection", id: `connection:${conn.id}`, connId: conn.id, title: `Connection: ${conn.name}` });
   }
-  function closeAndFocus(id) {
-    closeTab(id);
-    requestAnimationFrame(() => {
-      const nextTab = activeTabId.value;
-      document.getElementById(nextTab ? `tab-${nextTab}` : "tab-add")?.focus();
-    });
-  }
-  function renderTab(tab) {
-    if (tab.kind === "connection" && !tab.connId) {
-      return /* @__PURE__ */ a4("div", { class: "empty-view", children: [
-        /* @__PURE__ */ a4("h1", { children: "New connection" }),
-        /* @__PURE__ */ a4("button", { class: "primary", onClick: addConnection, children: "Create connection" })
-      ] });
-    }
-    const conn = connections.find((item) => item.id === tab.connId);
-    if (!conn) return /* @__PURE__ */ a4("div", { class: "empty-view", children: [
-      /* @__PURE__ */ a4("h1", { children: "Connection unavailable" }),
-      /* @__PURE__ */ a4("p", { children: "This tab belongs to a connection that no longer exists." })
-    ] });
-    const View = tabViews[tab.kind];
-    return View ? /* @__PURE__ */ a4(View, { tab, conn, services }) : null;
-  }
-  if (docError.value) return /* @__PURE__ */ a4("main", { class: "document-error", children: [
+  if (invalidDocument) return /* @__PURE__ */ a4("main", { class: "document-error", children: [
     /* @__PURE__ */ a4("div", { class: "error-mark", children: "!" }),
     /* @__PURE__ */ a4("p", { class: "eyebrow", children: "INVALID .ORCADB FILE" }),
     /* @__PURE__ */ a4("h1", { children: "Open this file in the text editor to fix it" }),
     /* @__PURE__ */ a4("p", { children: "The document was left untouched. Reopen the file with the text editor, correct the error, then return here." }),
-    /* @__PURE__ */ a4("pre", { children: docError.value })
+    /* @__PURE__ */ a4("pre", { children: invalidDocument })
   ] });
-  return /* @__PURE__ */ a4("div", { class: "app-shell", children: [
-    /* @__PURE__ */ a4("header", { class: "app-header", children: [
-      /* @__PURE__ */ a4("div", { class: "brand-mark", children: "DB" }),
-      /* @__PURE__ */ a4("div", { class: "brand-title", children: [
-        /* @__PURE__ */ a4("strong", { children: "DB Explorer" }),
-        /* @__PURE__ */ a4("span", { children: [
-          connections.length,
-          " ",
-          connections.length === 1 ? "connection" : "connections"
-        ] })
-      ] }),
-      readOnlyDoc.value && /* @__PURE__ */ a4("span", { class: "readonly-banner", children: "Document is read only" }),
-      /* @__PURE__ */ a4("button", { type: "button", class: "header-add", disabled: readOnlyDoc.value, onClick: addConnection, children: "\uFF0B Add connection" })
-    ] }),
-    docSyncError.value && /* @__PURE__ */ a4("div", { class: "error-panel workspace-sync-error", role: "alert", children: /* @__PURE__ */ a4("p", { children: docSyncError.value }) }),
-    connections.length === 0 && tabs.value.length === 0 ? /* @__PURE__ */ a4("main", { class: "welcome-state", children: [
-      /* @__PURE__ */ a4("div", { class: "welcome-art", children: [
-        /* @__PURE__ */ a4("span", { children: "\u2318" }),
-        /* @__PURE__ */ a4("i", { children: "\u25A7" })
-      ] }),
-      /* @__PURE__ */ a4("p", { class: "eyebrow", children: "A DATABASE WORKSPACE" }),
-      /* @__PURE__ */ a4("h1", { children: "Bring your databases together." }),
-      /* @__PURE__ */ a4("p", { children: "Add a PostgreSQL, MySQL, or Oracle connection to browse schemas, tables, and database objects." }),
-      /* @__PURE__ */ a4("button", { class: "primary large", onClick: addConnection, disabled: readOnlyDoc.value, children: "Add connection" })
-    ] }) : /* @__PURE__ */ a4("div", { class: "workspace-layout", children: [
-      /* @__PURE__ */ a4(Explorer, { services, onAddConnection: addConnection }),
-      /* @__PURE__ */ a4("div", { class: "editor-workspace", children: [
-        /* @__PURE__ */ a4("div", { class: "tab-strip", role: "tablist", "aria-label": "Open database views", children: [
-          /* @__PURE__ */ a4("div", { class: "tab-list-scroll", children: tabs.value.map((tab) => /* @__PURE__ */ a4("div", { class: `tab-chip ${activeTabId.value === tab.id ? "active" : ""}`, role: "presentation", onAuxClick: (event) => {
-            if (event.button === 1) {
-              event.preventDefault();
-              closeAndFocus(tab.id);
-            }
-          }, children: [
-            /* @__PURE__ */ a4("button", { type: "button", id: `tab-${tab.id}`, role: "tab", "aria-controls": `panel-${tab.id}`, "aria-selected": activeTabId.value === tab.id, onClick: () => {
-              activeTabId.value = tab.id;
-            }, title: tab.title, children: [
-              /* @__PURE__ */ a4("span", { class: "tab-kind", children: tab.kind === "console" ? "\u203A_" : tab.kind === "table" ? "\u25A6" : tab.kind === "ddl" ? "{ }" : "\u2699" }),
-              tab.title
-            ] }),
-            /* @__PURE__ */ a4("button", { class: "tab-close", type: "button", "aria-label": `Close ${tab.title}`, title: isMacOSPlatform() ? "Close tab (\u21E7\u2318W)" : "Close tab (Ctrl+Shift+W)", onClick: (event) => {
-              event.stopPropagation();
-              closeAndFocus(tab.id);
-            }, children: "\xD7" })
-          ] }, tab.id)) }),
-          connections.length > 0 && /* @__PURE__ */ a4("button", { id: "tab-add", class: "icon-button tab-add", type: "button", "aria-label": "Add connection", title: "Add connection", onClick: addConnection, disabled: readOnlyDoc.value, children: "\uFF0B" })
-        ] }),
-        /* @__PURE__ */ a4("main", { class: "tab-content", children: tabs.value.length > 0 ? tabs.value.map((tab) => /* @__PURE__ */ a4("div", { class: "tab-panel", id: `panel-${tab.id}`, role: "tabpanel", "aria-labelledby": `tab-${tab.id}`, hidden: activeTabId.value !== tab.id, children: renderTab(tab) }, tab.id)) : /* @__PURE__ */ a4("div", { class: "tab-panel", children: /* @__PURE__ */ a4("div", { class: "empty-view", children: [
-          /* @__PURE__ */ a4("div", { class: "empty-glyph", children: "\u25C8" }),
-          /* @__PURE__ */ a4("h1", { children: "Choose a database object" }),
-          /* @__PURE__ */ a4("p", { children: "Open a table, view its DDL, or start a console from the explorer." }),
-          /* @__PURE__ */ a4("button", { type: "button", onClick: addConnection, disabled: readOnlyDoc.value, children: "Add another connection" })
-        ] }) }) })
-      ] })
-    ] }),
-    /* @__PURE__ */ a4(Dialogs, {})
-  ] });
+  return /* @__PURE__ */ a4(WorkspaceShell, { services, onAddConnection: addConnection });
 }
 
 // src/editor/workspace-note.ts

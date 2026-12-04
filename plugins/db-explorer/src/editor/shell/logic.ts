@@ -1,0 +1,151 @@
+import type { ConnectionConfig, DriverId } from '../../shared/model.ts'
+import type { TabState } from '../store/tabs.ts'
+import type { TreeNode, TreeState } from '../explorer/tree-model.ts'
+
+export type ActivityId = 'database' | 'history'
+export type ActivityItem = { id: ActivityId; label: string; icon: 'database' | 'history' }
+
+/** Keep this list to implemented views; future activities can be registered here. */
+export const ACTIVITY_REGISTRY: readonly ActivityItem[] = [
+  { id: 'database', label: 'Database explorer', icon: 'database' },
+  { id: 'history', label: 'Query history', icon: 'history' },
+]
+
+export type PaletteItem = {
+  id: string
+  kind: 'tab' | 'table' | 'view' | 'command'
+  label: string
+  detail: string
+  tabId?: string
+  connId?: string
+  schema?: string
+  name?: string
+  objectKind?: 'table' | 'view' | 'matview'
+  command?: 'new-console' | 'add-connection' | 'refresh' | 'toggle-inspector' | 'run' | 'close-tab'
+}
+
+export function buildPaletteIndex(
+  tabs: readonly TabState[],
+  connections: readonly ConnectionConfig[],
+  roots: readonly TreeNode[],
+  treeState: TreeState,
+): PaletteItem[] {
+  const items: PaletteItem[] = tabs.map(tab => ({
+    id: `tab:${tab.id}`, kind: 'tab', label: tab.title,
+    detail: `${tab.kind} · ${connections.find(conn => conn.id === tab.connId)?.name ?? ''}`,
+    tabId: tab.id,
+  }))
+
+  const visit = (nodes: readonly TreeNode[]) => {
+    for (const node of nodes) {
+      if (node.kind === 'object' && node.connId && node.schema && node.name && node.objectKind) {
+        const kind = node.objectKind === 'table' ? 'table' : 'view'
+        items.push({
+          id: `object:${node.id}`, kind, label: node.name,
+          detail: `${connections.find(conn => conn.id === node.connId)?.name ?? ''} · ${node.schema} · ${node.objectKind}`,
+          connId: node.connId, schema: node.schema, name: node.name, objectKind: node.objectKind,
+        })
+      }
+      visit(treeState[node.id]?.children ?? node.children ?? [])
+    }
+  }
+  visit(roots)
+
+  const commands: Array<[PaletteItem['command'], string, string]> = [
+    ['new-console', 'New console', 'Create a SQL console'],
+    ['add-connection', 'Add connection', 'Create a database connection'],
+    ['refresh', 'Refresh', 'Reload the database explorer'],
+    ['toggle-inspector', 'Toggle inspector', 'Show or hide the inspector'],
+    ['run', 'Run', 'Run the active console statement'],
+    ['close-tab', 'Close tab', 'Close the active editor tab'],
+  ]
+  items.push(...commands.map(([command, label, detail]) => ({
+    id: `command:${command}`, kind: 'command' as const, label, detail, command,
+  })))
+  return items
+}
+
+function subsequenceScore(query: string, target: string): number | null {
+  let cursor = 0
+  let score = 0
+  let previous = -2
+  for (const char of query) {
+    const found = target.indexOf(char, cursor)
+    if (found < 0) return null
+    score += found === previous + 1 ? 8 : Math.max(1, 6 - (found - cursor))
+    if (found === 0 || /[\s._:/-]/.test(target[found - 1] ?? '')) score += 5
+    previous = found
+    cursor = found + 1
+  }
+  return score - Math.max(0, target.length - query.length) * 0.02
+}
+
+export function filterPaletteIndex<T extends Pick<PaletteItem, 'label' | 'detail'>>(
+  items: readonly T[], query: string,
+): T[] {
+  const tokens = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
+  if (!tokens.length) return [...items]
+  return items.map((item, index) => {
+    const label = item.label.toLocaleLowerCase()
+    const detail = item.detail.toLocaleLowerCase()
+    let total = 0
+    for (const token of tokens) {
+      const labelScore = subsequenceScore(token, label)
+      const detailScore = subsequenceScore(token, detail)
+      if (labelScore === null && detailScore === null) return null
+      total += Math.max(labelScore ?? -Infinity, detailScore === null ? -Infinity : detailScore - 5)
+    }
+    return { item, index, score: total }
+  }).filter((result): result is { item: T; index: number; score: number } => result !== null)
+    .sort((left, right) => right.score - left.score || left.index - right.index)
+    .map(result => result.item)
+}
+
+export type InspectorState = Readonly<Record<string, boolean>>
+
+export function isInspectorOpen(state: InspectorState, tabId: string | null): boolean {
+  return tabId ? state[tabId] ?? true : false
+}
+
+export function toggleInspector(state: InspectorState, tabId: string | null): Record<string, boolean> {
+  if (!tabId) return { ...state }
+  return { ...state, [tabId]: !isInspectorOpen(state, tabId) }
+}
+
+export type StatusBarInput = {
+  connectionName?: string | null
+  driver?: DriverId | null
+  serverVersion?: string | null
+  schema?: string | null
+  transactionMode?: string | null
+  line?: number | null
+  column?: number | null
+  rowCount?: number | null
+  elapsedMs?: number | null
+}
+
+export type StatusBarContent = {
+  connection: string | null
+  schema: string | null
+  transaction: string
+  cursor: string | null
+  result: string | null
+}
+
+const driverLabels: Record<DriverId, string> = { postgres: 'PostgreSQL', mysql: 'MySQL', oracle: 'Oracle' }
+
+export function statusBarContent(input: StatusBarInput): StatusBarContent {
+  const connection = input.connectionName
+    ? [input.connectionName, input.driver ? driverLabels[input.driver] : null, input.serverVersion].filter(Boolean).join(' · ')
+    : null
+  const resultParts: string[] = []
+  if (input.rowCount !== null && input.rowCount !== undefined) resultParts.push(`${input.rowCount.toLocaleString()} rows`)
+  if (input.elapsedMs !== null && input.elapsedMs !== undefined && input.elapsedMs >= 0) resultParts.push(`${input.elapsedMs} ms`)
+  return {
+    connection,
+    schema: input.schema || null,
+    transaction: input.transactionMode || 'Tx: Auto',
+    cursor: input.line && input.column ? `Ln ${input.line}, Col ${input.column}` : null,
+    result: resultParts.length ? resultParts.join(' · ') : null,
+  }
+}

@@ -1,5 +1,5 @@
 import type * as preact from 'preact'
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { EditorView } from '@codemirror/view'
 import type { Column, ConnectionConfig, CompletionSchema, SchemaInfo } from '../../shared/model.ts'
 import type { JobState, StatementResult } from '../../shared/protocol.ts'
@@ -10,6 +10,7 @@ import { handleConsoleSplitKeydown } from './keyboard.ts'
 import { bindConsoleFlushTriggers, createConsolePersistence, restoreConsole, runAfterConsolePersistence, type ConsoleRecord, type ConsoleStorage } from './persistence.ts'
 import { SqlEditor } from './SqlEditor.tsx'
 import { formatRowCount } from '../row-count.ts'
+import { activeConsoleTools, activeCursor, activeResultStatus, historyInsertRequest } from '../shell/state.ts'
 import {
   appendHistory,
   mapErrorPosition,
@@ -23,6 +24,7 @@ import {
 } from './logic.ts'
 
 export type ResultViewProps = {
+  tabId: string
   resultId: string
   columns: Column[]
   rowCount: number
@@ -33,6 +35,8 @@ export type ResultViewProps = {
 const consoleSplitById = new Map<string, number>()
 
 export function ConsoleTab(props: {
+  tabId: string
+  isActive: boolean
   conn: ConnectionConfig
   consoleId: string
   services: EditorServices
@@ -72,6 +76,11 @@ export function ConsoleTab(props: {
   const recordedJobsRef = useRef(new Set<string>())
   const schemaRef = useRef<string | null>(null)
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const runStatementRef = useRef<() => void>(() => {})
+  const runScriptRef = useRef<() => void>(() => {})
+  const cancelRef = useRef<() => boolean>(() => false)
+  const chooseSchemaRef = useRef<(value: string) => void>(() => {})
+  const setMaxRowsRef = useRef<(value: number) => void>(() => {})
   const readyRef = useRef(ready)
   const sqlRef = useRef(sqlText)
   const sessionResetNotifiedRef = useRef(new Set<string>())
@@ -105,9 +114,11 @@ export function ConsoleTab(props: {
   const isRunning = starting || jobState?.state === 'running'
   const elapsedMs = isRunning && jobStartedAtRef.current > 0 ? Math.max(0, elapsedTick - jobStartedAtRef.current) : 0
   const visibleHistory = useMemo(() => searchHistory(historyEntries, historySearch), [historyEntries, historySearch])
+  const pendingHistoryInsert = historyInsertRequest.value
 
   const saveHistory = (entries: QueryHistoryEntry[]) => {
     setHistoryEntries(entries)
+    window.dispatchEvent(new Event('dbx:history-updated'))
     void orca.storage.set(`history:${conn.id}`, entries).catch((error: unknown) => {
       services.notify(`Could not save query history: ${parseAppError(error).message}`, 'error')
     })
@@ -268,6 +279,56 @@ export function ConsoleTab(props: {
     }
     void launchQuery(target, maxRows)
   }
+
+  runStatementRef.current = () => run('statement')
+  runScriptRef.current = () => run('script')
+  cancelRef.current = cancel
+  chooseSchemaRef.current = value => { void chooseSchema(value) }
+  setMaxRowsRef.current = value => setMaxRows(normalizeMaxRows(value))
+  const toolbarRun = useCallback(() => runStatementRef.current(), [])
+  const toolbarRunScript = useCallback(() => runScriptRef.current(), [])
+  const toolbarCancel = useCallback(() => cancelRef.current(), [])
+  const toolbarChooseSchema = useCallback((value: string) => chooseSchemaRef.current(value), [])
+  const toolbarSetMaxRows = useCallback((value: number) => setMaxRowsRef.current(value), [])
+  const toolbarInsertSql = useCallback((sql: string, replace = false) => {
+    const view = editorRef.current
+    if (!view) return
+    const { from, to, head } = view.state.selection.main
+    const change = replace ? { from: 0, to: view.state.doc.length, insert: sql } : { from, to, insert: sql }
+    const cursor = replace ? sql.length : head + sql.length
+    view.dispatch({ changes: change, selection: { anchor: cursor, head: cursor }, scrollIntoView: true })
+    view.focus()
+  }, [])
+
+  useEffect(() => {
+    if (!props.isActive) {
+      if (activeConsoleTools.value?.consoleId === consoleId) activeConsoleTools.value = null
+      return
+    }
+    activeConsoleTools.value = {
+      conn, consoleId, schema, schemas, isRunning, maxRows, historyEntries,
+      run: toolbarRun, runScript: toolbarRunScript, cancel: toolbarCancel,
+      chooseSchema: toolbarChooseSchema, setMaxRows: toolbarSetMaxRows, insertSql: toolbarInsertSql,
+    }
+    return () => {
+      if (activeConsoleTools.value?.consoleId === consoleId) activeConsoleTools.value = null
+    }
+  }, [props.isActive, conn, consoleId, schema, schemas, isRunning, maxRows, toolbarRun, toolbarRunScript, toolbarCancel, toolbarChooseSchema, toolbarSetMaxRows, toolbarInsertSql])
+
+  useEffect(() => {
+    if (!props.isActive) return
+    const lastStatement = jobState?.statements.at(-1)
+    const lastRows = rowsResults.at(-1)?.outcome
+    const rowCount = lastRows?.kind === 'rows' ? lastRows.rowCount : null
+    const finalElapsed = isRunning ? elapsedMs : outputError?.elapsedMs ?? lastStatement?.elapsedMs ?? null
+    activeResultStatus.value = { tabId: props.tabId, rowCount, elapsedMs: finalElapsed }
+  }, [props.isActive, props.tabId, rowsResults, jobState, isRunning, elapsedMs, outputError])
+
+  useEffect(() => {
+    if (!ready || pendingHistoryInsert?.consoleId !== consoleId || !pendingHistoryInsert) return
+    toolbarInsertSql(pendingHistoryInsert.sql)
+    if (historyInsertRequest.value?.nonce === pendingHistoryInsert.nonce) historyInsertRequest.value = null
+  }, [ready, consoleId, pendingHistoryInsert, toolbarInsertSql])
 
   const runFetchAll = (statement: StatementResult) => {
     const statementText = jobSqlRef.current.slice(statement.range[0], statement.range[1]) || statement.sql
@@ -474,16 +535,16 @@ export function ConsoleTab(props: {
 
       <section class="dbx-output-area" aria-label="Query output">
         <nav class="dbx-result-tabs" aria-label="Results">
-          <button type="button" class={activeTab === 'output' ? 'active' : ''} onClick={() => setActiveTab('output')}>Output</button>
-          {rowsResults.map((statement) => statement.outcome?.kind === 'rows' && (
+          {rowsResults.map((statement, resultIndex) => statement.outcome?.kind === 'rows' && (
             <button
               type="button"
               class={activeTab === statement.outcome.resultId ? 'active' : ''}
               onClick={() => setActiveTab(statement.outcome?.kind === 'rows' ? statement.outcome.resultId : 'output')}
             >
-              Result {statement.index + 1}
+              {resultIndex === 0 ? `RESULT · ${formatRowCount(statement.outcome.rowCount)}` : `RESULT ${resultIndex + 1} · ${formatRowCount(statement.outcome.rowCount)}`}
             </button>
           ))}
+          <button type="button" class={activeTab === 'output' ? 'active' : ''} onClick={() => setActiveTab('output')}>MESSAGES</button>
         </nav>
         {activeTab === 'output' ? (
           <div class="dbx-output-log" aria-live="polite">
@@ -504,6 +565,7 @@ export function ConsoleTab(props: {
           const result = statement.outcome
           return <div class="dbx-result-view" key={result.resultId}>
             {props.renderResult({
+              tabId: props.tabId,
               resultId: result.resultId,
               columns: result.columns,
               rowCount: result.rowCount,
@@ -549,6 +611,9 @@ export function ConsoleTab(props: {
         onRunStatement={() => run('statement')}
         onRunScript={() => run('script')}
         onCancel={cancel}
+        onCursorChange={(line, column) => {
+          if (props.isActive) activeCursor.value = { tabId: props.tabId, line, column }
+        }}
       />
     </main>
   )

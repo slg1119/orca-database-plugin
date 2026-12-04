@@ -1699,6 +1699,14 @@ function Grid(props) {
     setWidthData({ source, widths: next });
   };
   const rowValues = activeRow === null ? void 0 : rows.get(activeRow);
+  A2(() => {
+    props.onSelectionChange?.({
+      rowIndex: activeRow,
+      columnIndex: activeRow === null ? null : activeCol,
+      columns: source.columns,
+      ...rowValues ? { row: rowValues } : {}
+    });
+  }, [props.onSelectionChange, activeRow, activeCol, rowValues, source.columns]);
   const selectedColumnIndexesForStatus = selectedColumnIndexes(selection, source.columns.length);
   const selectionRowCount = selectedRows(selection, Math.max(rowCount, loadedEnd)).length;
   const aggregate = w2(() => {
@@ -23569,12 +23577,19 @@ function SqlEditor(props) {
           ]),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) handlers2.current.onChange(update.state.doc.toString());
+            if (update.selectionSet || update.docChanged) {
+              const head = update.state.selection.main.head;
+              const line = update.state.doc.lineAt(head);
+              handlers2.current.onCursorChange?.(line.number, head - line.from + 1);
+            }
           })
         ]
       }),
       parent: host
     });
     props.controller.current = view;
+    const initialLine = view.state.doc.lineAt(view.state.selection.main.head);
+    handlers2.current.onCursorChange?.(initialLine.number, view.state.selection.main.head - initialLine.from + 1);
     return () => {
       props.controller.current = null;
       view.destroy();

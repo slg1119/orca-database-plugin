@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'preact/hooks'
 import type { ConnectionConfig, ObjectKind, SchemaInfo } from '../../shared/model.ts'
 import { doc, readOnlyDoc, updateDoc } from '../store/doc.ts'
-import { newConsole, openTab, type TabState } from '../store/tabs.ts'
+import { activeTabId, newConsole, openTab, tabs, type TabState } from '../store/tabs.ts'
 import type { EditorServices } from '../services.ts'
+import { activeActivity, explorerSnapshot, historyInsertRequest, sidebarExpanded } from '../shell/state.ts'
 import { buildTree, childTreeLevel, reduceTree, supportsMaterializedViews, treeIndentPx, type NodeLoadState, type TreeAction, type TreeNode, type TreeState } from './tree-model.ts'
 
 type Props = { services: EditorServices; onAddConnection(): void }
@@ -36,6 +37,35 @@ export function Explorer({ services, onAddConnection }: Props) {
   const [width, setWidth] = useState(260)
   const [connStates, setConnStates] = useState<Record<string, ConnState>>({})
   const [focusedId, setFocusedId] = useState<string | null>(null)
+  const [recentQueries, setRecentQueries] = useState<Array<{ conn: ConnectionConfig; sql: string; at: string; elapsedMs: number; ok: boolean }>>([])
+  const [recentOpen, setRecentOpen] = useState(true)
+
+  useEffect(() => { explorerSnapshot.value = { roots, state } }, [roots, state])
+
+  useEffect(() => {
+    const refresh = () => setState({})
+    window.addEventListener('dbx:refresh-explorer', refresh)
+    return () => window.removeEventListener('dbx:refresh-explorer', refresh)
+  }, [])
+
+  useEffect(() => {
+    let alive = true
+    const reload = () => {
+      void Promise.all(connections.map(async conn => {
+        const value = await orca.storage.get(`history:${conn.id}`).catch(() => null)
+        if (!Array.isArray(value)) return []
+        return value.filter((entry): entry is { sql: string; at: string; elapsedMs: number; ok: boolean } =>
+          typeof entry === 'object' && entry !== null && typeof (entry as { sql?: unknown }).sql === 'string' &&
+          typeof (entry as { at?: unknown }).at === 'string' && typeof (entry as { elapsedMs?: unknown }).elapsedMs === 'number' &&
+          typeof (entry as { ok?: unknown }).ok === 'boolean').map(entry => ({ conn, ...entry }))
+      })).then(groups => {
+        if (alive) setRecentQueries(groups.flat().sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 3))
+      })
+    }
+    reload()
+    window.addEventListener('dbx:history-updated', reload)
+    return () => { alive = false; window.removeEventListener('dbx:history-updated', reload) }
+  }, [connections.map(conn => conn.id).join(':')])
 
   useEffect(() => {
     let alive = true
@@ -84,7 +114,7 @@ export function Explorer({ services, onAddConnection }: Props) {
           { id: `${node.id}:foreign-keys`, label: 'Foreign keys', kind: 'group', connId: conn.id, schema: node.schema, name: node.name, objectKind: node.objectKind, collection: 'foreignKeys' }
         ]
         preloaded = [
-          { group: children[0]!, children: result.columns.map(column => ({ id: `${node.id}:column:${column.name}`, label: `${column.name}  ${column.type}`, kind: 'detail', connId: conn.id, schema: node.schema, name: column.name, detailKind: 'column' } as TreeNode)) },
+          { group: children[0]!, children: result.columns.map(column => ({ id: `${node.id}:column:${column.name}`, label: column.name, kind: 'detail', connId: conn.id, schema: node.schema, name: column.name, detailKind: 'column', columnType: column.type, isPrimaryKey: column.isPrimaryKey, isForeignKey: result.foreignKeys.some(key => key.columns.includes(column.name)) } as TreeNode)) },
           { group: children[1]!, children: result.indexes.map(index => ({ id: `${node.id}:index:${index.name}`, label: `${index.name} (${index.columns.join(', ')})`, kind: 'detail', connId: conn.id, schema: node.schema, name: index.name, detailKind: 'index' } as TreeNode)) },
           { group: children[2]!, children: result.foreignKeys.map(key => ({ id: `${node.id}:fk:${key.name}`, label: `${key.name} → ${key.refSchema}.${key.refTable}`, kind: 'detail', connId: conn.id, schema: node.schema, name: key.name, detailKind: 'foreign-key' } as TreeNode)) }
         ]
@@ -96,7 +126,7 @@ export function Explorer({ services, onAddConnection }: Props) {
         } else if (node.name) {
           const result = await services.withPassword(conn, () => services.request('meta.columns', { conn, schema: node.schema!, table: node.name! }))
           children = node.collection === 'columns'
-            ? result.columns.map(column => ({ id: `${node.id}:${column.name}`, label: `${column.name}  ${column.type}`, kind: 'detail', connId: conn.id, schema: node.schema, name: column.name, detailKind: 'column' } as TreeNode))
+            ? result.columns.map(column => ({ id: `${node.id}:${column.name}`, label: column.name, kind: 'detail', connId: conn.id, schema: node.schema, name: column.name, detailKind: 'column', columnType: column.type, isPrimaryKey: column.isPrimaryKey, isForeignKey: result.foreignKeys.some(key => key.columns.includes(column.name)) } as TreeNode))
             : node.collection === 'indexes'
               ? result.indexes.map(index => ({ id: `${node.id}:${index.name}`, label: `${index.name} (${index.columns.join(', ')})`, kind: 'detail', connId: conn.id, schema: node.schema, name: index.name, detailKind: 'index' } as TreeNode))
               : result.foreignKeys.map(key => ({ id: `${node.id}:${key.name}`, label: `${key.name} → ${key.refSchema}.${key.refTable}`, kind: 'detail', connId: conn.id, schema: node.schema, name: key.name, detailKind: 'foreign-key' } as TreeNode))
@@ -169,10 +199,20 @@ export function Explorer({ services, onAddConnection }: Props) {
   const visibleRoots = filterNodes(roots, state, filter)
   const connectionStatus = (id: string) => connStates[id]?.state ?? 'idle'
 
+  function openRecentQuery(connId: string, sql: string) {
+    let tab = tabs.value.find((item): item is Extract<TabState, { kind: 'console' }> => item.kind === 'console' && item.connId === connId)
+    if (!tab) tab = newConsole(connId)
+    activeTabId.value = tab.id
+    historyInsertRequest.value = { consoleId: tab.consoleId, sql, nonce: Date.now() }
+    activeActivity.value = 'database'
+    sidebarExpanded.value = true
+  }
+
   return <aside class="explorer" style={{ width: `${width}px` }} aria-label="Database explorer">
     <div class="explorer-toolbar">
+      <span class="explorer-title">DATABASE</span>
       <button type="button" class="icon-button" aria-label="Add connection" title="Add connection" disabled={readOnlyDoc.value} onClick={onAddConnection}>＋</button>
-      <button type="button" class="icon-button" aria-label="Refresh all" title="Refresh all" onClick={() => setState({})}>⟳</button>
+      <button type="button" class="icon-button" aria-label="Refresh all" title="Refresh all" onClick={() => window.dispatchEvent(new Event('dbx:refresh-explorer'))}>⟳</button>
       <input aria-label="Filter connections and objects" placeholder="Filter" value={filter} onInput={event => setFilter(event.currentTarget.value)} />
     </div>
     {connections.length === 0 ? <div class="explorer-empty"><p>No connections yet.</p><button class="primary" disabled={readOnlyDoc.value} onClick={onAddConnection}>Add connection</button></div> :
@@ -199,6 +239,10 @@ export function Explorer({ services, onAddConnection }: Props) {
       }}>
         {visibleRoots.map(node => <TreeBranch key={node.id} node={node} state={state} level={1} parentId={null} connState={node.kind === 'connection' ? connectionStatus(node.connId ?? '') : undefined} onToggle={toggle} onOpen={openObject} onContext={(event, node) => { event.preventDefault(); setMenu({ x: event.clientX, y: event.clientY, node }) }} onRetry={load} focusedId={focusedId} setFocusedId={setFocusedId} />)}
       </div>}
+    <section class="recent-query-section">
+      <button type="button" class="recent-query-heading" aria-expanded={recentOpen} onClick={() => setRecentOpen(value => !value)}><span>RECENT QUERIES</span><span aria-hidden="true">{recentOpen ? '▾' : '▸'}</span></button>
+      {recentOpen && (recentQueries.length ? recentQueries.map((entry, index) => <button key={`${entry.conn.id}:${entry.at}:${index}`} type="button" class="recent-query" title={entry.sql} onClick={() => openRecentQuery(entry.conn.id, entry.sql)}><span>{entry.sql.replace(/\s+/g, ' ').trim().slice(0, 40) || '(empty query)'}</span><time>{relativeTime(entry.at)}</time></button>) : <div class="recent-query-empty">No recent queries</div>)}
+    </section>
     <div class="explorer-resizer" role="separator" aria-orientation="vertical" aria-label="Resize explorer" onPointerDown={event => {
       const startX = event.clientX, startWidth = width
       let finalWidth = startWidth
@@ -240,6 +284,7 @@ function TreeBranch(props: {
       <span class="tree-caret">{expandable ? expanded ? '▾' : '▸' : '·'}</span>
       {node.kind === 'connection' && <span class={`connection-dot ${connectionColor(node.connId)}`} />}
       <span class={`tree-label ${node.kind}`}>{node.label}</span>
+      {node.columnType && <span class="tree-column-meta"><span class="tree-column-type">{node.columnType}</span>{node.isPrimaryKey && <span>PK</span>}{node.isForeignKey && <span>FK</span>}</span>}
       {node.kind === 'connection' && <span class="driver-label">{driverName(node.connId)}</span>}
       {node.kind === 'connection' && props.connState && props.connState !== 'idle' && <span class={`connection-status ${props.connState}`} title={props.connState}>{props.connState === 'connected' ? '●' : props.connState === 'error' ? '!' : '◌'}</span>}
       {node.kind === 'connection' && isReadOnly(node.connId) && <span title="Read only" aria-label="Read only">🔒</span>}
@@ -264,3 +309,11 @@ function allNodes(nodes: TreeNode[], state: TreeState): TreeNode[] { return node
 function connectionColor(id?: string): string { return doc.value.connections.find(conn => conn.id === id)?.color ?? '' }
 function driverName(id?: string): string { return doc.value.connections.find(conn => conn.id === id)?.driver ?? '' }
 function isReadOnly(id?: string): boolean { return Boolean(doc.value.connections.find(conn => conn.id === id)?.readOnly) }
+function relativeTime(at: string): string {
+  const elapsed = Math.max(0, Date.now() - Date.parse(at))
+  if (!Number.isFinite(elapsed)) return ''
+  if (elapsed < 60_000) return 'now'
+  if (elapsed < 3_600_000) return `${Math.floor(elapsed / 60_000)}m`
+  if (elapsed < 86_400_000) return `${Math.floor(elapsed / 3_600_000)}h`
+  return `${Math.floor(elapsed / 86_400_000)}d`
+}
