@@ -1,0 +1,6 @@
+export type { Dialect } from './scanner.ts'
+export type { Statement } from './split.ts'
+export { splitStatements } from './split.ts'
+export type { StatementKind } from './classify.ts'
+export { classify, isDangerous, unlocksWrites } from './classify.ts'
+export { statementsAt, quoteIdent } from './editor.ts'
