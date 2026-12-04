@@ -9,6 +9,8 @@ import { ResultStore } from './results.ts'
 import type { Driver } from './drivers/driver.ts'
 import { describeDriverError } from './util/errors.ts'
 
+const MAX_STATEMENTS_PER_JOB = 500
+
 type StartJob = {
   conn: ConnectionConfig
   consoleId: string
@@ -58,9 +60,12 @@ export class JobRunner {
     if (!Number.isInteger(input.maxRows) || input.maxRows < 1 || input.maxRows > LIMITS.fetchAllRows) {
       throw appError('invalid', 'maxRows must be a positive integer no greater than 100000')
     }
+    const statements = splitStatements(input.sql, input.conn.driver)
+    if (statements.length > MAX_STATEMENTS_PER_JOB) {
+      throw appError('invalid', 'Scripts are limited to 500 statements per query')
+    }
     const active = this.activeConsoles.get(input.consoleId)
     if (active) throw appError('conflict', `Console ${input.consoleId} already has a running query`)
-    const statements = splitStatements(input.sql, input.conn.driver)
     if (input.conn.readOnly) {
       for (const statement of statements) {
         const kind = classify(statement.text, input.conn.driver)

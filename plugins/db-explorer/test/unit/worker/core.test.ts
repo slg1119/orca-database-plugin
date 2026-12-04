@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { mockHost, mountWorker } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { ConnectionConfig } from '../../../src/shared/model.ts'
+import type { JobState } from '../../../src/shared/protocol.ts'
 import { LIMITS, parseAppError } from '../../../src/shared/protocol.ts'
 import { createCredentials } from '../../../src/worker/credentials.ts'
 import { registerDriverForTests } from '../../../src/worker/drivers/index.ts'
@@ -46,6 +47,43 @@ test('query start posts full job updates to the requesting panel and status retu
     assert.ok(updates.length >= 2)
     assert.ok(updates.every(post => typeof post.panel === 'string' && post.panel.length > 0))
     assert.equal((await mounted.request('app.ping')).ok, true)
+  } finally {
+    await finish(mounted)
+  }
+})
+
+test('query jobs reject scripts above 500 statements before execution', async () => {
+  const mounted = await mount()
+  const sql = Array.from({ length: 501 }, () => 'SELECT 1').join(';')
+  try {
+    await assert.rejects(
+      mounted.request('query.start', {
+        conn: fakeConnection, consoleId: 'too-many', sql, maxRows: 100, confirmed: true
+      }),
+      error => {
+        const parsed = parseAppError(error)
+        assert.equal(parsed.code, 'invalid')
+        assert.match(parsed.message, /Scripts are limited to 500 statements/)
+        return true
+      }
+    )
+    assert.deepEqual(driver.calls, [])
+  } finally {
+    await finish(mounted)
+  }
+})
+
+test('statement SQL previews sent in job states are capped at 200 characters', async () => {
+  const mounted = await mount()
+  try {
+    const sql = `SELECT ${'x'.repeat(250)}`
+    const { jobId } = await mounted.request('query.start', {
+      conn: fakeConnection, consoleId: 'preview', sql, maxRows: 100, confirmed: true
+    })
+    const state = await waitForJob(mounted, jobId)
+    assert.equal(state.statements[0]?.sql.length, 200)
+    const updates = mounted.posts.filter(post => post.event === 'query.update')
+    assert.ok(updates.every(post => (post.payload as JobState).statements.every(statement => statement.sql.length <= 200)))
   } finally {
     await finish(mounted)
   }
