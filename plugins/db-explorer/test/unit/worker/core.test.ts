@@ -279,6 +279,30 @@ test('result exports are available in bounded chunks', async () => {
   }
 })
 
+test('table exports stop paging when the output budget is reached', async () => {
+  const mounted = await mount()
+  driver.setOptions({
+    tableRowCount: 100_000,
+    tableRowFactory: index => [index, 'x'.repeat(1_500)]
+  })
+  try {
+    const started = await mounted.request('export.start', {
+      source: { conn: fakeConnection, schema: 'public', table: 'users' },
+      format: 'csv',
+      sort: [{ column: 'label', dir: 'desc' }],
+      filter: { columns: { label: '>0' } }
+    })
+    assert.equal(started.truncated, true)
+    assert.ok(started.rows < 100_000)
+    assert.ok(driver.pageQueries.length < 100)
+    assert.ok(driver.pageQueries.every(query => query.limit <= 1_000))
+    assert.deepEqual(driver.pageQueries[0]?.sort, [{ column: 'label', dir: 'desc' }])
+    assert.deepEqual(driver.pageQueries[0]?.filters, [{ column: 'label', filter: { op: 'gt', value: '0' } }])
+  } finally {
+    await finish(mounted)
+  }
+})
+
 test('missing database passwords request one and stored session passwords report auth failures', async () => {
   const mounted = await mount()
   driver.setOptions({ openError: Object.assign(new Error('password authentication failed'), { code: 'auth_failed' }) })

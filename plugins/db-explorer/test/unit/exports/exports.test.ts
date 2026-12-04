@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildExport, chunkText, ExportStore } from '../../../src/worker/exports.ts'
+import { buildExport, buildExportAsync, chunkText, ExportStore } from '../../../src/worker/exports.ts'
+import type { ExportClock } from '../../../src/worker/exports.ts'
 import type { Column, RawValue } from '../../../src/shared/model.ts'
 import type { ExportFormat } from '../../../src/shared/protocol.ts'
 import { LIMITS, parseAppError } from '../../../src/shared/protocol.ts'
@@ -139,8 +140,9 @@ test('ExportStore preserves text, byte and chunk counts; drop makes the id stale
   const first = store.put(text, info)
   assert.equal(first.bytes, Buffer.byteLength(text))
   assert.ok(first.chunks > 1)
-  assert.equal(Array.from({ length: first.chunks }, (_, index) => store.chunk(first.exportId, index)).join(''), text)
   assert.throws(() => store.chunk(first.exportId, first.chunks), error => parseAppError(error).code === 'invalid')
+  assert.equal(Array.from({ length: first.chunks }, (_, index) => store.chunk(first.exportId, index)).join(''), text)
+  assert.throws(() => store.chunk(first.exportId, 0), error => parseAppError(error).code === 'stale')
   const second = store.put('', info)
   assert.notEqual(first.exportId, second.exportId)
   assert.equal(second.bytes, 0)
@@ -154,10 +156,59 @@ test('ExportStore keeps JSON-encoded chunk responses within the bridge answer bu
   const text = '"\\\n\u0000한😀'.repeat(100_000)
   const store = new ExportStore()
   const info = store.put(text, { rows: 1, truncated: false })
+  assert.throws(() => store.chunk(info.exportId, NaN), error => parseAppError(error).code === 'invalid')
   const chunks = Array.from({ length: info.chunks }, (_, index) => store.chunk(info.exportId, index))
   assert.equal(chunks.join(''), text)
   assert.ok(chunks.every(data => Buffer.byteLength(JSON.stringify({ data })) <= LIMITS.answerBudgetBytes))
-  assert.throws(() => store.chunk(info.exportId, NaN), error => parseAppError(error).code === 'invalid')
+  assert.throws(() => store.chunk(info.exportId, 0), error => parseAppError(error).code === 'stale')
+})
+
+class FakeExportClock implements ExportClock {
+  private now = 0
+  private nextId = 1
+  private readonly tasks = new Map<number, { due: number; callback: () => void }>()
+
+  setTimeout(callback: () => void, delayMs: number): number {
+    const id = this.nextId++
+    this.tasks.set(id, { due: this.now + delayMs, callback })
+    return id
+  }
+
+  clearTimeout(handle: unknown): void {
+    this.tasks.delete(handle as number)
+  }
+
+  advance(milliseconds: number): void {
+    const target = this.now + milliseconds
+    while (true) {
+      const next = [...this.tasks.entries()].sort((a, b) => a[1].due - b[1].due)[0]
+      if (!next || next[1].due > target) break
+      this.now = next[1].due
+      this.tasks.delete(next[0])
+      next[1].callback()
+    }
+    this.now = target
+  }
+}
+
+test('ExportStore drops the oldest export at capacity and expires exports after ten minutes', () => {
+  const store = new ExportStore()
+  const a = store.put('a', { rows: 1, truncated: false })
+  const b = store.put('b', { rows: 1, truncated: false })
+  const c = store.put('c', { rows: 1, truncated: false })
+  const d = store.put('d', { rows: 1, truncated: false })
+  assert.throws(() => store.chunk(a.exportId, 0), error => parseAppError(error).code === 'stale')
+  assert.equal(store.chunk(b.exportId, 0), 'b')
+  assert.equal(store.chunk(c.exportId, 0), 'c')
+  assert.equal(store.chunk(d.exportId, 0), 'd')
+
+  const clock = new FakeExportClock()
+  const timedStore = new ExportStore({ clock })
+  const expiring = timedStore.put('x'.repeat(LIMITS.answerBudgetBytes + 1), { rows: 1, truncated: false })
+  clock.advance(599_999)
+  assert.doesNotThrow(() => timedStore.chunk(expiring.exportId, 0))
+  clock.advance(1)
+  assert.throws(() => timedStore.chunk(expiring.exportId, 0), error => parseAppError(error).code === 'stale')
 })
 
 test('an oversized first value truncates without emitting a partial row', () => {
@@ -169,4 +220,28 @@ test('an oversized first value truncates without emitting a partial row', () => 
       ...expected, truncated: true
     })
   }
+})
+
+test('async exports stop consuming a lazy source as soon as the row limit is reached', async () => {
+  let yielded = 0
+  let closed = false
+  async function* source(): AsyncGenerator<RawValue[]> {
+    try {
+      for (let index = 0; index < 100_000; index++) {
+        yielded++
+        yield [index]
+      }
+    } finally {
+      closed = true
+    }
+  }
+
+  const result = await buildExportAsync([{ name: 'id', type: 'int' }], source(), {
+    format: 'csv', quoteIdent, maxRows: 1, maxBytes: 100
+  })
+
+  assert.equal(result.rows, 1)
+  assert.equal(result.truncated, true)
+  assert.equal(yielded, 2)
+  assert.equal(closed, true)
 })
