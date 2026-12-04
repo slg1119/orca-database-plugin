@@ -24,6 +24,7 @@ import {
 import type { FilterDraftState, GridSelection } from './gridLogic.ts'
 import type { GridFilterState, GridPage, GridSortState, GridSource } from './types.ts'
 import { formatRowCount } from '../row-count.ts'
+import { formatAggregateValues } from './aggregate.ts'
 
 const rowHeight = 30
 const headerHeight = 60
@@ -418,6 +419,9 @@ export function Grid(props: Props): JSX.Element {
   // The page map is replaced on each load. Keep the aggregate tied to its revision.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadedRevision, selection, selectionRowCount, selectedColumnIndexesForStatus.length, source])
+  const formattedAggregate = aggregate
+    ? formatAggregateValues(aggregate, selectedColumnIndexesForStatus.map(index => source.columns[index]?.type ?? ''))
+    : null
   const valueDisplay = wholeValue?.value ?? ''
   let prettyValue = valueDisplay
   if (wholeValue?.kind === 'text') {
@@ -524,7 +528,7 @@ export function Grid(props: Props): JSX.Element {
       </aside>}
     </div>
     <div class="dbx-grid-status">
-      <span>{aggregate ? `Count ${aggregate.count}${aggregate.partial ? ` (${aggregate.loadedCount} loaded)` : ''}${aggregate.numericCount ? ` · Sum ${aggregate.sum} · Avg ${aggregate.average} · Min ${aggregate.min} · Max ${aggregate.max}${aggregate.partial ? ' (loaded cells)' : ''}` : ''}` : 'Select cells to aggregate'}</span>
+      <span>{aggregate ? `Count ${aggregate.count}${aggregate.partial ? ` (${aggregate.loadedCount} loaded)` : ''}${aggregate.numericCount ? ` · Sum ${formattedAggregate?.sum} · Avg ${formattedAggregate?.average} · Min ${formattedAggregate?.min} · Max ${formattedAggregate?.max}${aggregate.partial ? ' (loaded cells)' : ''}` : ''}` : 'Select cells to aggregate'}</span>
       <span>{copyStatus}</span>
     </div>
     {recordOpen && <section class="dbx-record-view">
