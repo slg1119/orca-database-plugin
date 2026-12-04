@@ -6,11 +6,22 @@ import { Explorer } from '../explorer/Explorer.tsx'
 import { Dialogs } from '../dialogs/Dialogs.tsx'
 import { services } from './services.ts'
 import { tabViews } from './registry.tsx'
+import { handleCloseTabShortcut, isMacOSPlatform } from '../keyboard.ts'
 
 export function App() {
   const connections = doc.value.connections
 
-  useEffect(() => { void restoreTabs() }, [])
+  useEffect(() => {
+    void restoreTabs()
+
+    const isMacOS = isMacOSPlatform()
+    const onKeyDown = (event: KeyboardEvent) => {
+      const activeInnerTabId = tabs.value.some(tab => tab.id === activeTabId.value) ? activeTabId.value : null
+      handleCloseTabShortcut(event, activeInnerTabId, closeTab, isMacOS)
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [])
 
   function addConnection() {
     if (readOnlyDoc.value) return
