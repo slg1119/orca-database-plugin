@@ -17,10 +17,10 @@ import {
   selectedRows,
   selectionToTsvFromMap,
   aggregateSelectionFromMap,
-  selectAllLoaded,
   selectCell,
   selectRow
 } from './gridLogic.ts'
+import { handleGridKeydown } from './key-handler.ts'
 import type { FilterDraftState, GridSelection } from './gridLogic.ts'
 import type { GridFilterState, GridPage, GridSortState, GridSource } from './types.ts'
 import { formatRowCount } from '../row-count.ts'
@@ -312,39 +312,18 @@ export function Grid(props: Props): JSX.Element {
     copyBuffer.current = null
   }
 
-  const handleKeyDown = (event: TargetedKeyboardEvent<HTMLDivElement>) => {
-    const target = event.target as HTMLElement
-    if (target.matches('input, textarea, select, button')) return
-    const command = event.metaKey || event.ctrlKey
-    if (command && event.key.toLowerCase() === 'a') {
-      event.preventDefault()
-      applySelection(selectAllLoaded(selection, rows.keys()))
-      return
-    }
-    if (command && event.key.toLowerCase() === 'c') {
-      event.preventDefault()
-      void copySelection()
-      return
-    }
-    if (recordOpen && (event.key === 'ArrowUp' || event.key === 'ArrowDown') && activeRow !== null) {
-      event.preventDefault()
-      const nextRow = Math.max(0, Math.min(rowCount - 1, activeRow + (event.key === 'ArrowUp' ? -1 : 1)))
-      applySelection(selectCell(createSelection(), nextRow, activeCol))
-      void requestPage(Math.floor(nextRow / LIMITS.pageRows))
-      return
-    }
-    const movement: Record<string, [number, number]> = {
-      ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1]
-    }
-    const delta = movement[event.key]
-    if (!delta || !source.columns.length) return
-    event.preventDefault()
-    const base = selection.focus ?? { row: selection.rowFocus ?? 0, col: 0 }
-    const nextRow = Math.max(0, Math.min(Math.max(0, rowCount - 1), base.row + delta[0]))
-    const nextCol = Math.max(0, Math.min(source.columns.length - 1, base.col + delta[1]))
-    applySelection(selectCell(selection, nextRow, nextCol, event.shiftKey))
-    void requestPage(Math.floor(nextRow / LIMITS.pageRows))
-  }
+  const handleKeyDown = (event: TargetedKeyboardEvent<HTMLDivElement>) => handleGridKeydown(event, {
+    selection,
+    rows: rows.keys(),
+    recordOpen,
+    activeRow,
+    activeCol,
+    rowCount,
+    columnCount: source.columns.length,
+    applySelection,
+    copySelection: () => { void copySelection() },
+    requestPage: page => { void requestPage(page) },
+  })
 
   const openContextMenu = (event: TargetedMouseEvent<HTMLDivElement>, row: number, col: number) => {
     event.preventDefault()

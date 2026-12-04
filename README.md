@@ -33,6 +33,11 @@ Use the **DB** status-bar button, run **Open last database workspace** from the
 command palette, or press **⌘/Ctrl+Shift+D**. This searches local workspaces
 only; remote and WSL workspaces are not included.
 
+## Saving
+
+Workspace changes are sent to the Orca tab immediately. Save with **⌘/Ctrl+S**
+or turn on Orca's autosave. Credentials never go into the workspace file.
+
 ## Connections and credentials
 
 Connection details stored in the workspace are safe to commit: they include
