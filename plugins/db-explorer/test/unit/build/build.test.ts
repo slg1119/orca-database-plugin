@@ -97,11 +97,25 @@ test('editor index references a hashed asset, inlines styles and removes stale a
   assert.equal(existsSync(join(root, 'editor/assets/stale.js')), false)
 })
 
+test('panel index references a hashed asset and inlines the Orca-themed styles', (t) => {
+  const root = copyProject(t)
+  runBuild(root)
+
+  const html = readFileSync(join(root, 'panel/index.html'), 'utf8')
+  assert.match(html, /^<!doctype html>/)
+  assert.match(html, /<style>[\s\S]*--dbx-bg[\s\S]*\.dbx-panel[\s\S]*\.dbx-grid/)
+  const script = /<script type="module" src="(assets\/panel-[A-Z0-9]+\.js)"><\/script>/.exec(html)
+  assert.ok(script, 'panel index should reference a hashed module')
+  assert.ok(existsSync(join(root, 'panel', script[1]!)))
+  assert.doesNotMatch(html, /\beval\s*\(/)
+})
+
 test('editor styles map the measured Orca theme contract and keep colors in theme tokens', () => {
   const stylesheetPaths = [
     'src/editor/styles.css',
     'src/editor/console/console.css',
     'src/editor/grid/grid.css',
+    'src/panel/panel.css',
   ]
   const stylesheets = stylesheetPaths.map(path => readFileSync(join(pluginRoot, path), 'utf8'))
   const themeVariables = new Set([
@@ -242,14 +256,25 @@ test('dev build loads the mock before the editor and production removes dev outp
   assert.match(scripts[1]!, /^assets\/editor-[A-Z0-9]+\.js$/)
   for (const script of scripts) assert.ok(existsSync(join(root, 'editor', script)))
 
+  const panelHtml = readFileSync(join(root, 'panel/dev.html'), 'utf8')
+  const panelScripts = Array.from(panelHtml.matchAll(/<script type="module" src="([^"]+)"><\/script>/g), (m) => m[1]!)
+  assert.equal(panelScripts.length, 2)
+  assert.match(panelScripts[0]!, /^dev-assets\/mock-orca-[A-Z0-9]+\.js$/)
+  assert.match(panelScripts[1]!, /^assets\/panel-[A-Z0-9]+\.js$/)
+  for (const script of panelScripts) assert.ok(existsSync(join(root, 'panel', script)))
+
   runBuild(root)
   assert.equal(existsSync(join(root, 'editor/dev.html')), false)
   assert.equal(existsSync(join(root, 'editor/dev-assets')), false)
+  assert.equal(existsSync(join(root, 'panel/dev.html')), false)
+  assert.equal(existsSync(join(root, 'panel/dev-assets')), false)
 
   rmSync(mock)
   runBuild(root, '--dev')
   assert.equal(existsSync(join(root, 'editor/dev.html')), false)
   assert.equal(existsSync(join(root, 'editor/dev-assets')), false)
+  assert.equal(existsSync(join(root, 'panel/dev.html')), false)
+  assert.equal(existsSync(join(root, 'panel/dev-assets')), false)
 })
 
 test('build rejects string-code calls in editor bundles', (t) => {
@@ -272,7 +297,7 @@ test('build rejects editor output at or above 10 MiB', (t) => {
 
 test('output checks reject native binaries in either bundle directory', (t) => {
   const root = temporaryDirectory(t)
-  const directories = ['dist/chunks', 'editor/assets']
+  const directories = ['dist/chunks', 'editor/assets', 'panel/assets']
   for (const directory of directories) mkdirSync(join(root, directory), { recursive: true })
   for (const directory of directories) {
     const path = join(root, directory)
@@ -319,6 +344,7 @@ function snapshot(root: string): Record<string, Buffer> {
   }
   collect('dist')
   collect('editor')
+  collect('panel')
   files['THIRD_PARTY_NOTICES.txt'] = readFileSync(join(root, 'THIRD_PARTY_NOTICES.txt'))
   return files
 }
@@ -328,6 +354,7 @@ test('rebuilding produces byte-identical artifacts and removes stale worker file
   runBuild(root)
   const first = snapshot(root)
   writeFileSync(join(root, 'dist/stale.mjs'), 'old chunk')
+  writeFileSync(join(root, 'panel/assets/stale.js'), 'old panel bundle')
   runBuild(root)
   assert.deepEqual(snapshot(root), first)
 

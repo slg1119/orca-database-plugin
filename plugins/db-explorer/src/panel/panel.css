@@ -1,0 +1,165 @@
+.dbx-panel {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  color: var(--dbx-fg);
+  background: var(--dbx-bg);
+  font: 12px/1.4 var(--dbx-font-sans);
+}
+
+.dbx-panel *,
+.dbx-panel *::before,
+.dbx-panel *::after { box-sizing: border-box; }
+
+.dbx-panel button,
+.dbx-panel input,
+.dbx-panel select { color: inherit; font: inherit; }
+
+.dbx-panel-header {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--dbx-line);
+  background: var(--dbx-surface);
+}
+
+.dbx-panel-heading { display: flex; min-width: 0; flex: 1 1 auto; flex-direction: column; gap: 2px; }
+.dbx-panel-heading strong { color: var(--dbx-surface-fg); font-size: 13px; }
+.dbx-panel-workspace-name { overflow: hidden; color: var(--dbx-muted); text-overflow: ellipsis; white-space: nowrap; }
+.dbx-panel-header-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 5px; }
+.dbx-panel-header-actions button { min-height: 28px; padding: 3px 8px; }
+.dbx-panel-header-actions .icon-button { min-width: 28px; width: 28px; padding: 0; }
+.dbx-panel-open-last { margin: 0 10px 8px; flex: 0 0 auto; }
+.dbx-panel-workspace-error { padding: 5px 10px; color: var(--dbx-danger); font-size: 11px; overflow-wrap: anywhere; }
+
+.dbx-panel-connections {
+  display: flex;
+  max-height: 116px;
+  min-height: 0;
+  flex: 0 0 auto;
+  flex-direction: column;
+  overflow: auto;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--dbx-line);
+  background: color-mix(in srgb, var(--dbx-bg) 96%, var(--dbx-accent));
+}
+
+.dbx-panel-connection {
+  display: flex;
+  min-width: 0;
+  min-height: 29px !important;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid transparent !important;
+  border-radius: 5px !important;
+  padding: 3px 6px !important;
+  background: transparent !important;
+  color: var(--dbx-fg) !important;
+  text-align: left;
+}
+
+.dbx-panel-connection:hover,
+.dbx-panel-connection[aria-pressed="true"] {
+  border-color: var(--dbx-line) !important;
+  background: var(--dbx-surface-soft) !important;
+}
+
+.dbx-panel-connection .connection-dot { width: 8px; height: 8px; flex: 0 0 8px; }
+.dbx-panel-connection-name { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dbx-panel-driver { flex: 0 0 auto; color: var(--dbx-muted); font-size: 10px; }
+.dbx-panel-connection .dbx-readonly-badge { flex: 0 0 auto; padding: 1px 6px; font-size: 9px; }
+.dbx-panel-empty { padding: 13px 10px; color: var(--dbx-muted); text-align: center; }
+
+.dbx-panel-query {
+  display: flex;
+  min-height: 0;
+  flex: 0 0 218px;
+  flex-direction: column;
+  border-bottom: 1px solid var(--dbx-line);
+  border-top: 2px solid var(--dbx-accent);
+}
+
+.dbx-panel-query-toolbar {
+  display: flex;
+  min-height: 36px;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  padding: 4px 7px;
+  border-bottom: 1px solid var(--dbx-line);
+  background: var(--dbx-surface);
+}
+
+.dbx-panel-query-toolbar strong { color: var(--dbx-surface-fg); font-size: 11px; }
+.dbx-panel-query-actions { display: flex; align-items: center; gap: 5px; }
+.dbx-panel-query-actions button { min-height: 27px; padding: 3px 8px; }
+.dbx-panel-query-actions .primary { background: var(--dbx-accent); color: var(--dbx-accent-fg); border-color: var(--dbx-accent); }
+.dbx-panel-query-actions .primary:disabled { background: var(--dbx-muted-bg); color: var(--dbx-muted); border-color: var(--dbx-line); opacity: 1; }
+.dbx-panel-editor-host { min-height: 0; flex: 1 1 auto; }
+.dbx-panel-editor-host .cm-editor { font-size: 12px; }
+.dbx-panel-editor-host .cm-content { padding: 7px 0; }
+
+.dbx-panel-results {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.dbx-panel-results-heading {
+  display: flex;
+  min-height: 31px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 9px;
+  border-bottom: 1px solid var(--dbx-line);
+  background: var(--dbx-surface);
+}
+
+.dbx-panel-results-heading span { color: var(--dbx-muted); font-size: 10px; }
+.dbx-panel-result-area { display: flex; min-width: 0; min-height: 0; flex: 1 1 auto; overflow: hidden; }
+.dbx-panel-result-area > .dbx-grid { min-width: 0; min-height: 0; flex: 1 1 auto; }
+.dbx-panel-result-area .dbx-grid-toolbar { gap: 4px; padding: 4px 5px; }
+.dbx-panel-result-area .dbx-grid-search { flex: 1 1 100%; }
+.dbx-panel-result-area .dbx-grid-search input { width: 100%; min-width: 0; }
+.dbx-panel-result-area .dbx-export-menu { display: none; }
+.dbx-panel-result-area .dbx-grid-row-count { margin-left: auto; }
+.dbx-panel-result-area .dbx-grid-table { min-width: max-content; }
+.dbx-panel-result-area .dbx-grid-scroll { overflow: auto; }
+.dbx-panel-result-area .dbx-grid-value-panel,
+.dbx-panel-result-area .dbx-grid-record-panel { max-width: 100%; }
+
+.dbx-panel-query-message {
+  margin: 0;
+  padding: 10px;
+  color: var(--dbx-muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.dbx-panel-query-message.is-error { color: var(--dbx-danger); }
+.dbx-panel-query-message.is-warning { color: var(--dbx-warning); }
+.dbx-panel-statement-count { padding: 3px 8px; color: var(--dbx-muted); font-size: 10px; }
+.dbx-panel-toasts { position: fixed; right: 8px; bottom: 8px; z-index: 100; display: flex; max-width: calc(100% - 16px); flex-direction: column; gap: 5px; }
+.dbx-panel-toast { padding: 7px 9px; border: 1px solid var(--dbx-line); border-radius: var(--dbx-radius); background: var(--dbx-popover); color: var(--dbx-popover-fg); box-shadow: 0 4px 14px color-mix(in srgb, var(--dbx-fg) 14%, transparent); overflow-wrap: anywhere; }
+.dbx-panel-toast.error { color: var(--dbx-danger); }
+
+@media (max-width: 360px) {
+  .dbx-panel-header { gap: 5px; padding-inline: 7px; }
+  .dbx-panel-header-actions { gap: 3px; }
+  .dbx-panel-header-actions button { padding-inline: 6px; }
+  .dbx-panel-query { flex-basis: 202px; }
+  .dbx-panel-results-heading { padding-inline: 7px; }
+}
