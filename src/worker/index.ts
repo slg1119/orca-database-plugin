@@ -10,7 +10,7 @@ import { ResultStore } from './results.ts'
 import { SessionManager } from './sessions.ts'
 import type { WorkerContext } from './handlers/context.ts'
 
-export const VERSION = '1.5.1'
+export const VERSION = '1.5.2'
 
 let currentContext: WorkerContext | undefined
 

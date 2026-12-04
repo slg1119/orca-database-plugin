@@ -3547,7 +3547,7 @@ var SessionManager = class {
 };
 
 // src/worker/index.ts
-var VERSION = "1.5.1";
+var VERSION = "1.5.2";
 var currentContext;
 function activate(orca) {
   const credentials = createCredentials(orca);
