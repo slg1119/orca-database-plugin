@@ -1,7 +1,10 @@
 import { parseOrcadb, serializeOrcadb, type OrcadbDoc } from '../../shared/orcadb.ts'
 import { sampleConnections, fakeWorkerHandlers } from './fake-worker.ts'
 
-fakeWorkerHandlers.set('panel.workspace', () => ({ workspace: { name: 'commerce.orcadb' }, connections: sampleConnections }))
+// `?empty` shows the sidebar without a database file (dev only).
+fakeWorkerHandlers.set('panel.workspace', () => new URLSearchParams(location.search).has('empty')
+  ? { workspace: null, connections: [] }
+  : { workspace: { name: 'commerce.orcadb' }, connections: sampleConnections })
 fakeWorkerHandlers.set('panel.openWorkspace', () => null)
 
 type TextContent = { kind: 'text'; text: string }

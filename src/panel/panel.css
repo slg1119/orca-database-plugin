@@ -9,6 +9,7 @@
   color: var(--dbx-fg);
   background: var(--dbx-bg);
   font: 12px/1.4 var(--dbx-font-sans);
+  text-align: left;
 }
 
 .dbx-panel *,
@@ -18,6 +19,7 @@
 .dbx-panel button,
 .dbx-panel input,
 .dbx-panel select { color: inherit; font: inherit; }
+.dbx-panel button.primary { color: var(--dbx-accent-fg); }
 
 .dbx-panel-header {
   display: flex;
@@ -29,13 +31,12 @@
   background: var(--dbx-surface);
 }
 
-.dbx-panel-heading { display: flex; min-width: 0; flex: 1 1 auto; flex-direction: column; gap: 2px; }
+.dbx-panel-heading { display: flex; min-width: 0; min-height: 0; flex: 1 1 auto; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 2px; }
 .dbx-panel-heading strong { color: var(--dbx-surface-fg); font-size: 13px; }
 .dbx-panel-workspace-name { overflow: hidden; color: var(--dbx-muted); text-overflow: ellipsis; white-space: nowrap; }
 .dbx-panel-header-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 5px; }
 .dbx-panel-header-actions button { min-height: 28px; padding: 3px 8px; }
 .dbx-panel-header-actions .icon-button { min-width: 28px; width: 28px; padding: 0; }
-.dbx-panel-open-last { margin: 0 10px 8px; flex: 0 0 auto; }
 .dbx-panel-workspace-error { padding: 5px 10px; color: var(--dbx-danger); font-size: 11px; overflow-wrap: anywhere; }
 
 .dbx-panel-connections {
@@ -74,7 +75,8 @@
 .dbx-panel-connection-name { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dbx-panel-driver { flex: 0 0 auto; color: var(--dbx-muted); font-size: 10px; }
 .dbx-panel-connection .dbx-readonly-badge { flex: 0 0 auto; padding: 1px 6px; font-size: 9px; }
-.dbx-panel-empty { padding: 13px 10px; color: var(--dbx-muted); text-align: center; }
+.dbx-panel-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 24px 12px; color: var(--dbx-muted); text-align: center; }
+.dbx-panel-empty p { margin: 0; }
 
 .dbx-panel-query {
   display: flex;
