@@ -12,12 +12,13 @@ import type { ConnectionConfig, DriverId } from '../../src/shared/model.ts'
 import type { Connection as SshConnection, Server as SshServer, ServerChannel, TcpipRequestInfo } from 'ssh2'
 
 const pluginRoot = fileURLToPath(new URL('../..', import.meta.url))
-const driverSource: Record<DriverId, string> = {
+type NetworkDriverId = Exclude<DriverId, 'sqlite'>
+const driverSource: Record<NetworkDriverId, string> = {
   postgres: 'src/worker/drivers/pg.ts',
   mysql: 'src/worker/drivers/mysql.ts',
   oracle: 'src/worker/drivers/oracle.ts'
 }
-const databases: Record<DriverId, { user: string; password: string; host: string; port: number; database: string; sql: string }> = {
+const databases: Record<NetworkDriverId, { user: string; password: string; host: string; port: number; database: string; sql: string }> = {
   postgres: { user: 'dbx', password: 'dbx', host: '127.0.0.1', port: 55432, database: 'dbx', sql: 'SELECT 1 AS value' },
   mysql: { user: 'dbx', password: 'dbx', host: '127.0.0.1', port: 53306, database: 'dbx', sql: 'SELECT 1 AS value' },
   oracle: { user: 'dbx', password: 'dbx', host: '127.0.0.1', port: 51521, database: 'FREEPDB1', sql: 'SELECT 1 AS value FROM dual' }
