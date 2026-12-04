@@ -86,6 +86,7 @@ test('editor index references a hashed asset, inlines styles and removes stale a
 
   const html = readFileSync(join(root, 'editor/index.html'), 'utf8')
   assert.match(html, /^<!doctype html>/)
+  assert.match(html, /<link rel="icon" href="data:,">/)
   assert.match(html, /<style>[\s\S]*\.dbx-console[\s\S]*\.dbx-grid[\s\S]*body\s*\{\s*color:\s*red/)
   assert.doesNotMatch(html, /@import|<link[^>]+stylesheet/)
   assert.ok(html.includes('<div id="root"></div>'))
@@ -94,6 +95,23 @@ test('editor index references a hashed asset, inlines styles and removes stale a
   assert.ok(script, 'index should reference a hashed module')
   assert.ok(existsSync(join(root, 'editor', script[1]!)))
   assert.equal(existsSync(join(root, 'editor/assets/stale.js')), false)
+})
+
+test('editor styles use only Orca frame theme variables and keep colors in theme tokens', () => {
+  const stylesheetPaths = [
+    'src/editor/styles.css',
+    'src/editor/console/console.css',
+    'src/editor/grid/grid.css',
+  ]
+  const stylesheets = stylesheetPaths.map(path => readFileSync(join(pluginRoot, path), 'utf8'))
+  const themeVariables = new Set(['--orca-background', '--orca-foreground'])
+
+  for (const [index, stylesheet] of stylesheets.entries()) {
+    const variables = [...stylesheet.matchAll(/var\(\s*(--orca-[\w-]+)/g)].map(match => match[1]!)
+    assert.deepEqual([...new Set(variables.filter(variable => !themeVariables.has(variable)))], [], stylesheetPaths[index])
+    const outsideThemeBlocks = stylesheet.replace(/(?:^|\n)\s*(?::root|html\.dark)\s*\{[^}]*\}/g, '')
+    assert.doesNotMatch(outsideThemeBlocks, /#[\da-f]{3,8}\b/i, stylesheetPaths[index])
+  }
 })
 
 test('dev build loads the mock before the editor and production removes dev output', (t) => {
