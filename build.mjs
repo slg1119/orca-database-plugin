@@ -56,10 +56,9 @@ function editorScript(result, entry) {
   return relative(join(pluginRoot, 'editor'), resolve(pluginRoot, output[0])).split(sep).join('/')
 }
 
-/** @param {string[]} scripts */
-function editorHtml(scripts) {
-  const cssFile = join(pluginRoot, 'src/editor/styles.css')
-  const style = existsSync(cssFile) ? `<style>${readFileSync(cssFile, 'utf8')}</style>\n` : ''
+/** @param {string[]} scripts @param {string} styles */
+function editorHtml(scripts, styles) {
+  const style = styles ? `<style>${styles}</style>\n` : ''
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -167,9 +166,19 @@ async function buildPlugin() {
   rmSync(join(pluginRoot, 'editor'), { recursive: true, force: true })
   const worker = await build(workerOptions())
   const editor = await build(editorOptions())
-  const results = [worker, editor]
+  const styles = await build({
+    absWorkingDir: pluginRoot,
+    entryPoints: ['src/editor/styles.css'],
+    bundle: true,
+    write: false,
+    outfile: 'editor/styles.css',
+    metafile: true
+  })
+  const bundledCss = styles.outputFiles?.find((file) => file.path.endsWith('.css'))?.text
+  if (bundledCss === undefined) throw new Error('No bundled CSS emitted for src/editor/styles.css')
+  const results = [worker, editor, styles]
   const editorEntry = editorScript(editor, 'src/editor/main.tsx')
-  writeFileSync(join(pluginRoot, 'editor/index.html'), editorHtml([editorEntry]))
+  writeFileSync(join(pluginRoot, 'editor/index.html'), editorHtml([editorEntry], bundledCss))
 
   const mockEntry = 'src/editor/dev/mock-orca.ts'
   if (process.argv.includes('--dev') && existsSync(join(pluginRoot, mockEntry))) {
@@ -180,7 +189,7 @@ async function buildPlugin() {
       assetNames: 'dev-assets/[name]-[hash]'
     })
     results.push(mock)
-    writeFileSync(join(pluginRoot, 'editor/dev.html'), editorHtml([editorScript(mock, mockEntry), editorEntry]))
+    writeFileSync(join(pluginRoot, 'editor/dev.html'), editorHtml([editorScript(mock, mockEntry), editorEntry], bundledCss))
   }
   checkOutputs()
   writeNotices(results)
