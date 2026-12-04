@@ -4,6 +4,7 @@ import oracle from '../../src/worker/drivers/oracle.ts'
 import type { ResolvedTarget, Session } from '../../src/worker/drivers/driver.ts'
 import { createRequire } from 'node:module'
 import type { OracleDb } from '../../src/worker/drivers/oracle/native.ts'
+import { toTableQuery } from '../../src/worker/handlers/table.ts'
 
 const oracledb = createRequire(import.meta.url)('oracledb') as OracleDb
 const schema = 'DBX_ORACLE_IT'
@@ -134,6 +135,35 @@ test('Oracle Thin driver connects, introspects, preserves values, pages, cancels
     assert.ok(detail.indexes.some(index => index.name === 'UX_DBX_FIXTURE_TITLE' && index.unique))
     assert.ok(detail.indexes.some(index => index.primary))
     assert.ok(detail.foreignKeys.some(key => key.name === 'FK_DBX_PARENT' && key.refTable === parent))
+
+    const orderTable = 'DBX_PAGE_ORDER'
+    await exec(session, `CREATE TABLE "${schema}"."${orderTable}" (
+      "ID" NUMBER(10,0) CONSTRAINT "PK_DBX_PAGE_ORDER" PRIMARY KEY,
+      "NOTE" VARCHAR2(40)
+    )`)
+    try {
+      for (const [id, note] of [[30, 'thirty'], [10, 'ten'], [20, 'twenty']]) {
+        await exec(session, `INSERT INTO "${schema}"."${orderTable}" ("ID", "NOTE") VALUES (:1, :2)`, [id, note])
+      }
+      await exec(session, `UPDATE "${schema}"."${orderTable}" SET "NOTE"='updated' WHERE "ID"=10`)
+      const orderDetail = await oracle.introspect.columns(session, { schema, table: orderTable })
+      const query = toTableQuery(schema, orderTable, orderDetail.columns, undefined, undefined, orderDetail.indexes)
+      assert.deepEqual(query.sort, [{ column: 'ID', dir: 'asc' }])
+
+      const ids: number[] = []
+      for (let offset = 0; offset < 3; offset++) {
+        const page = oracle.pageSql({ ...query, offset, limit: 1 })
+        assert.match(page.sql, /ORDER BY\s+(?:t\.)?"ID"\s+ASC/)
+        const result = await session.execute(page.sql, { maxRows: 1, params: page.params })
+        assert.equal(result.kind, 'rows')
+        if (result.kind === 'rows') ids.push(Number(result.rows[0]?.[0]))
+      }
+      assert.deepEqual(ids, [10, 20, 30])
+      assert.equal(new Set(ids).size, ids.length)
+    } finally {
+      await exec(session, `DROP TABLE "${schema}"."${orderTable}" PURGE`)
+    }
+
     const ddl = await oracle.introspect.ddl(session, schema, table, 'table')
     assert.ok(ddl.length > 0 && ddl.includes(table))
     const completion = await oracle.introspect.completion(session, [schema], 1)
