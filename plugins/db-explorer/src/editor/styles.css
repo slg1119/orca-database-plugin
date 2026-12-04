@@ -128,6 +128,11 @@ input[type="checkbox"] { width: 15px; min-height: 15px; accent-color: var(--dbx-
 .connection-form, .ddl-tab { width: min(900px, 100%); margin: 0 auto; padding: 26px clamp(16px, 4vw, 40px) 36px; }
 .form-heading, .view-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 15px; padding-bottom: 18px; border-bottom: 1px solid var(--dbx-line); }
 .form-heading h1, .view-toolbar h1 { margin: 0; font-size: 23px; letter-spacing: -.035em; }
+.connection-form form { margin: 0; }
+.form-section { padding-top: 18px; border-top: 1px solid var(--dbx-line); }
+.form-section:first-child { border-top: 0; }
+.form-section h2 { margin: 0; font-size: 14px; font-weight: 650; letter-spacing: -.01em; }
+.form-section .form-grid { padding: 12px 0 18px; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px 18px; padding: 22px 0; }
 .form-grid > label:not(.check-label), .modal label:not(.check-label) { display: flex; flex-direction: column; gap: 6px; color: var(--dbx-muted); font-size: 11px; font-weight: 600; }
 .field-error { color: var(--dbx-danger); font-size: 11px; font-weight: 400; }
