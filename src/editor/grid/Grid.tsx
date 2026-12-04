@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { ComponentChildren, JSX, TargetedClipboardEvent, TargetedKeyboardEvent, TargetedMouseEvent } from 'preact'
-import type { Cell } from '../../shared/model.ts'
+import type { Cell, Column } from '../../shared/model.ts'
 import type { ExportFormat } from '../../shared/protocol.ts'
 import { displayCell } from '../../shared/format.ts'
 import { LIMITS } from '../../shared/protocol.ts'
@@ -42,6 +42,7 @@ type Props = {
   toolbar?: ComponentChildren
   rowCountLabel?: (count: number) => string
   onExport?(format: ExportFormat): void
+  onSelectionChange?(selection: { rowIndex: number | null; columnIndex: number | null; columns: Column[]; row?: Cell[] }): void
 }
 
 function cellClass(cell: Cell | undefined, rightAligned: boolean): string {
@@ -384,6 +385,14 @@ export function Grid(props: Props): JSX.Element {
   }
 
   const rowValues = activeRow === null ? undefined : rows.get(activeRow)
+  useEffect(() => {
+    props.onSelectionChange?.({
+      rowIndex: activeRow,
+      columnIndex: activeRow === null ? null : activeCol,
+      columns: source.columns,
+      ...(rowValues ? { row: rowValues } : {}),
+    })
+  }, [props.onSelectionChange, activeRow, activeCol, rowValues, source.columns])
   const selectedColumnIndexesForStatus = selectedColumnIndexes(selection, source.columns.length)
   const selectionRowCount = selectedRows(selection, Math.max(rowCount, loadedEnd)).length
   const aggregate = useMemo(() => {

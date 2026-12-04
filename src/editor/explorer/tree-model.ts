@@ -10,6 +10,9 @@ export type TreeNode = {
   objectKind?: 'table' | 'view' | 'matview'
   collection?: 'tables' | 'views' | 'matviews' | 'columns' | 'indexes' | 'foreignKeys'
   detailKind?: 'column' | 'index' | 'foreign-key'
+  columnType?: string
+  isPrimaryKey?: boolean
+  isForeignKey?: boolean
   expanded?: boolean
   children?: TreeNode[]
 }

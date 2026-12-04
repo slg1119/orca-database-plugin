@@ -8,10 +8,12 @@ import type { ExportReadyState } from '../export/runExport.ts'
 import { Grid } from '../grid/Grid.tsx'
 import { formatRowCount } from '../row-count.ts'
 import type { GridFilterState, GridPage, GridSortState, GridSource } from '../grid/types.ts'
+import type { GridInspectorSelection } from '../shell/state.ts'
+import { activeResultStatus } from '../shell/state.ts'
 
 type CountState = { count: number; exact: boolean } | null
 
-export function TableTab(props: { conn: ConnectionConfig; schema: string; table: string; services: EditorServices }): JSX.Element {
+export function TableTab(props: { conn: ConnectionConfig; schema: string; table: string; services: EditorServices; tabId: string; isActive: boolean; onSelectionChange(selection: Omit<GridInspectorSelection, 'tabId'>): void }): JSX.Element {
   const [sort, setSort] = useState<GridSortState>([])
   const [filter, setFilter] = useState<GridFilterState>({ columns: {}, search: '' })
   const [whereDraft, setWhereDraft] = useState('')
@@ -31,6 +33,10 @@ export function TableTab(props: { conn: ConnectionConfig; schema: string; table:
   }), [filter, where])
   const currentCount = useRef<CountState>(count)
   currentCount.current = count
+
+  useEffect(() => {
+    if (props.isActive) activeResultStatus.value = { tabId: props.tabId, rowCount: count?.exact ? count.count : null, elapsedMs: null }
+  }, [props.isActive, props.tabId, count])
 
   useEffect(() => {
     let active = true
@@ -132,6 +138,6 @@ export function TableTab(props: { conn: ConnectionConfig; schema: string; table:
   return <div class="dbx-table-tab">
     {whereError && <div role="alert" class="dbx-grid-error">{whereError}</div>}
     {countError && <div role="alert" class="dbx-grid-error">{countError}<button type="button" onClick={() => setRefreshVersion(version => version + 1)}>Retry count</button></div>}
-    <Grid source={source} sort={sort} onSortChange={setSort} filter={filter} onFilterChange={setFilter} services={props.services} toolbar={toolbar} onExport={exportTable} />
+    <Grid source={source} sort={sort} onSortChange={setSort} filter={filter} onFilterChange={setFilter} services={props.services} toolbar={toolbar} onExport={exportTable} onSelectionChange={props.isActive ? props.onSelectionChange : undefined} />
   </div>
 }
