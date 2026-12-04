@@ -6,9 +6,9 @@
     "build": "node build.mjs",
     "build:dev": "node build.mjs --dev",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "orca plugin test .",
-    "test:unit": "node --test 'test/unit/**/*.test.ts'",
-    "test:it": "DB_IT=1 orca plugin test .",
+    "test": "orca plugin test . && npm run -s test:node",
+    "test:node": "node --test 'test/**/*.node-test.ts'",
+    "test:it": "DB_IT=1 orca plugin test . && DB_IT=1 npm run -s test:node",
     "it:up": "docker compose -p dbx-it -f test/integration/docker-compose.yml up -d --wait",
     "it:down": "docker compose -p dbx-it -f test/integration/docker-compose.yml down -v"
   },
