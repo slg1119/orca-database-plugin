@@ -30,6 +30,10 @@ export class PageCache {
     this.pending.clear()
   }
 
+  hasPage(pageIndex: number): boolean {
+    return Number.isSafeInteger(pageIndex) && pageIndex >= 0 && this.pages.has(pageIndex)
+  }
+
   getPage(pageIndex: number): Promise<GridPage> {
     if (!Number.isSafeInteger(pageIndex) || pageIndex < 0) return Promise.reject(new RangeError('pageIndex must be a non-negative integer'))
     const cached = this.pages.get(pageIndex)
@@ -91,6 +95,29 @@ export class PageCache {
     }
     return rows
   }
+}
+
+export function missingVisiblePages(
+  cache: PageCache,
+  startRow: number,
+  endRow: number,
+  rowCount: number,
+  hasMore: boolean,
+  overscan: number,
+  pageSize = LIMITS.pageRows
+): number[] {
+  if (rowCount <= 0 || endRow <= startRow) return []
+
+  const pages = new Set<number>()
+  const firstPage = Math.floor(Math.max(0, startRow) / pageSize)
+  const lastPage = Math.floor(Math.max(startRow, endRow - 1) / pageSize)
+  for (let page = firstPage; page <= lastPage; page++) pages.add(page)
+
+  if (hasMore && endRow >= rowCount - overscan) {
+    pages.add(Math.floor(Math.max(0, rowCount - 1) / pageSize) + 1)
+  }
+
+  return [...pages].filter(page => !cache.hasPage(page))
 }
 
 export type GridPoint = { row: number; col: number }

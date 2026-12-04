@@ -9,6 +9,7 @@ import {
   cycleSort,
   createSelection,
   estimateColumnWidths,
+  missingVisiblePages,
   reduceFilterDraft,
   selectedCells,
   selectedRows,
@@ -42,6 +43,97 @@ test('page cache deduplicates in-flight loads and evicts the least recently used
   await cache.getPage(2)
   await cache.getPage(0)
   assert.deepEqual(calls, [0, 2, 4, 0])
+})
+
+test('visible result pages stay bounded when loaded revisions rerun the grid effect', async () => {
+  const rowCount = 500
+  const columns: Column[] = [
+    { name: 'id', type: 'int8' },
+    { name: 'customer_id', type: 'int8' },
+    { name: 'product_id', type: 'int8' },
+    { name: 'quantity', type: 'int4' },
+    { name: 'total', type: 'numeric' },
+    { name: 'status', type: 'text' },
+    { name: 'ordered_at', type: 'timestamptz' },
+    { name: 'shipping', type: 'jsonb' }
+  ]
+  const rows: Cell[][] = Array.from({ length: rowCount }, (_, index) => [
+    index + 1, (index % 40) + 1, (index % 20) + 1, (index % 5) + 1,
+    ((index + 1) * 12.5).toFixed(2), index % 2 ? 'shipped' : 'pending',
+    '2026-12-04T09:30:00.000Z', JSON.stringify({ city: 'Seoul', priority: index % 3 })
+  ])
+  const calls: number[] = []
+  const resultSource: GridSource = {
+    columns,
+    async load(offset, limit) {
+      calls.push(offset)
+      const pageRows = rows.slice(offset, offset + limit)
+      return { rows: pageRows, total: rowCount, hasMore: offset + pageRows.length < rowCount }
+    },
+    async cell() { return { value: null, kind: 'text' } }
+  }
+  const cache = new PageCache(resultSource, 200, 40)
+  let renderCount = 0
+  let loadedRevision = 0
+
+  const renderPageEffect = async (startRow: number, endRow: number, hasMore: boolean) => {
+    renderCount++
+    const pages = missingVisiblePages(cache, startRow, endRow, rowCount, hasMore, 8, 200)
+    await Promise.all(pages.map(async page => {
+      await cache.getPage(page)
+      loadedRevision++
+    }))
+  }
+
+  await renderPageEffect(0, 32, true)
+  assert.equal(loadedRevision, 1)
+  await renderPageEffect(0, 32, true) // the loadedRevision rerender
+  assert.equal(loadedRevision, 1)
+
+  await renderPageEffect(180, 240, true)
+  assert.equal(loadedRevision, 2)
+  await renderPageEffect(180, 240, true)
+  assert.equal(loadedRevision, 2)
+
+  await renderPageEffect(400, 500, true)
+  assert.equal(loadedRevision, 4) // page two and the end-of-result probe
+  await renderPageEffect(400, 500, false)
+
+  assert.equal(renderCount, 6)
+  assert.deepEqual(calls, [0, 200, 400, 600])
+  assert.ok(calls.length <= Math.ceil(rowCount / 200) + 1)
+})
+
+test('100,000-row scrolling requests one 200-row page at a time', async () => {
+  const rowCount = 100_000
+  const calls: Array<[number, number]> = []
+  const resultSource: GridSource = {
+    columns: [{ name: 'id', type: 'int8' }],
+    async load(offset, limit) {
+      calls.push([offset, limit])
+      const count = Math.min(limit, Math.max(0, rowCount - offset))
+      const rows = Array.from({ length: count }, (_, index) => [offset + index + 1])
+      return { rows, total: rowCount, hasMore: offset + rows.length < rowCount }
+    },
+    async cell() { return { value: null, kind: 'text' } }
+  }
+  const cache = new PageCache(resultSource, 200, 40)
+
+  for (let page = 0; page < rowCount / 200; page++) {
+    const startRow = page * 200
+    const visiblePages = missingVisiblePages(cache, startRow, startRow + 32, rowCount, true, 8, 200)
+    assert.deepEqual(visiblePages, [page])
+    await cache.getPage(page)
+    assert.deepEqual(missingVisiblePages(cache, startRow, startRow + 32, rowCount, true, 8, 200), [])
+  }
+
+  const bottomProbe = missingVisiblePages(cache, rowCount - 20, rowCount, rowCount, true, 8, 200)
+  assert.deepEqual(bottomProbe, [500])
+  await cache.getPage(bottomProbe[0]!)
+  assert.deepEqual(calls[0], [0, 200])
+  assert.deepEqual(calls.at(-1), [100_000, 200])
+  assert.equal(calls.length, 501)
+  assert.ok(calls.every(([, limit]) => limit === 200))
 })
 
 test('page cache invalidates loaded pages when its source object changes', async () => {
