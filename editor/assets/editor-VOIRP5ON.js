@@ -2436,6 +2436,17 @@ function statementsAt(sql2, dialect2, selection) {
 function isOrcaSaveShortcut(event) {
   return (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s";
 }
+function isMacOSPlatform() {
+  return typeof navigator !== "undefined" && navigator.platform.toLowerCase().startsWith("mac");
+}
+function handleCloseTabShortcut(event, activeInnerTabId, closeTab2, isMacOS = isMacOSPlatform()) {
+  const hasMod = isMacOS ? event.metaKey : event.ctrlKey;
+  if (event.key.toLowerCase() !== "w" || !hasMod || event.shiftKey || event.altKey || !activeInnerTabId) return false;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  closeTab2(activeInnerTabId);
+  return true;
+}
 
 // src/editor/console/keyboard.ts
 function handleConsoleSplitKeydown(event, editorPercent, minimum, setEditorPercent) {
@@ -26203,6 +26214,13 @@ function App() {
   const connections = doc.value.connections;
   A2(() => {
     void restoreTabs();
+    const isMacOS = isMacOSPlatform();
+    const onKeyDown = (event) => {
+      const activeInnerTabId = tabs.value.some((tab) => tab.id === activeTabId.value) ? activeTabId.value : null;
+      handleCloseTabShortcut(event, activeInnerTabId, closeTab, isMacOS);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
   function addConnection() {
     if (readOnlyDoc.value) return;
