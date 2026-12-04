@@ -6,7 +6,7 @@ import type { JobState, StatementResult } from '../../shared/protocol.ts'
 import { LIMITS, parseAppError } from '../../shared/protocol.ts'
 import { classify, type Dialect } from '../../shared/sql/index.ts'
 import type { EditorServices } from '../services.ts'
-import { createConsolePersistence, restoreConsole, type ConsoleRecord, type ConsoleStorage } from './persistence.ts'
+import { bindConsoleFlushTriggers, createConsolePersistence, restoreConsole, type ConsoleRecord, type ConsoleStorage } from './persistence.ts'
 import { SqlEditor } from './SqlEditor.tsx'
 import { formatRowCount } from '../row-count.ts'
 import {
@@ -260,6 +260,20 @@ export function ConsoleTab(props: {
     }
     const persistence = createConsolePersistence(storage, conn.id, consoleId)
     persistenceRef.current = persistence
+    const flushConsole = () => {
+      if (!readyRef.current) return Promise.resolve()
+      persistence.schedule({
+        id: consoleId,
+        title: `Console: ${conn.name}`,
+        sql: editorRef.current?.state.doc.toString() ?? sqlRef.current,
+        schema: schemaRef.current,
+      })
+      return persistence.flush()
+    }
+    const flushTriggers = bindConsoleFlushTriggers(
+      flushConsole,
+      handler => orca.on('editor.flush', handler),
+    )
     let disposed = false
     const open = async () => {
       try {
@@ -315,18 +329,10 @@ export function ConsoleTab(props: {
     return () => {
       disposed = true
       theme.dispose()
+      flushTriggers.dispose()
       unsubscribe()
       if (pollingRef.current !== null) clearInterval(pollingRef.current)
-      const view = editorRef.current
-      if (readyRef.current) {
-        persistence.schedule({
-          id: consoleId,
-          title: `Console: ${conn.name}`,
-          sql: view?.state.doc.toString() ?? sqlRef.current,
-          schema: schemaRef.current,
-        })
-        void persistence.flush()
-      }
+      if (readyRef.current) void flushConsole()
       persistence.dispose()
       if (activeJobRef.current) cancel()
       void services.request('console.close', { consoleId }).catch(() => {})
