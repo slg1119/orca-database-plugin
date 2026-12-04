@@ -7,6 +7,7 @@ import { buildTree, reduceTree, type TreeState } from '../../../../src/editor/ex
 import { changeDriver, validateConnection } from '../../../../src/editor/connection/form-model.ts'
 import { RpcError, rpcError } from '../../../../src/editor/rpc.ts'
 import { runWithPassword } from '../../../../src/editor/dialogs/with-password.ts'
+import { decodeDoc, encodeDoc, mergeDoc, subscribeDocSession } from '../../../../src/editor/store/doc-model.ts'
 
 const connection: ConnectionConfig = {
   id: 'c-12345678', name: 'local', driver: 'postgres', host: 'localhost', port: 5432, database: 'app'
@@ -24,6 +25,7 @@ test('restored tabs drop entries whose connection no longer exists', () => {
     { kind: 'ddl', id: 'd1', connId: 'gone', schema: 'public', name: 'users', objectKind: 'table', title: 'users' }
   ]
   assert.deepEqual(restoredTabs(saved, new Set(['alive'])), [saved[0]])
+  assert.deepEqual(restoredTabs([{ kind: 'console', id: 'bad', connId: 'alive', title: 'Broken' }], new Set(['alive'])), [])
 })
 
 test('tree reducer opens nodes and caches loaded children', () => {
@@ -49,11 +51,46 @@ test('connection validation reports required host, valid port and PostgreSQL dat
   })
 })
 
+test('connection validation checks SSH endpoint only when tunneling is enabled', () => {
+  const errors = validateConnection({ ...connection, ssh: { host: '', port: 0 } })
+  assert.equal(errors.sshHost, 'SSH host is required')
+  assert.equal(errors.sshPort, 'SSH port must be an integer from 1 to 65535')
+  assert.deepEqual(validateConnection(connection), {})
+})
+
 test('rpc error parses worker tags into stable code and message', () => {
   const error = rpcError(new Error('[needs_password] enter it'))
   assert.ok(error instanceof RpcError)
   assert.equal(error.code, 'needs_password')
   assert.equal(error.message, 'enter it')
+})
+
+test('invalid document decode preserves raw text and encode leaves it untouched', () => {
+  const raw = '{"format":2}'
+  const invalid = decodeDoc({ kind: 'text', text: raw })
+  assert.equal(invalid.error, 'format must be 1')
+  assert.equal(encodeDoc(invalid).kind, 'text')
+  assert.equal((encodeDoc(invalid) as { kind: 'text'; text: string }).text, raw)
+  assert.equal(mergeDoc(decodeDoc({ kind: 'text', text: '{"format":1,"connections":[]}' }), invalid, decodeDoc({ kind: 'text', text: '{"format":1,"connections":[]}' })).raw, raw)
+})
+
+test('document session initialization subscribes without scheduling an edit', () => {
+  const initial = decodeDoc({ kind: 'text', text: '{"format":1,"connections":[]}' })
+  let changes = 0
+  let replaced: ((value: typeof initial) => void) | undefined
+  const session = {
+    value: initial,
+    readOnly: false,
+    change() { changes += 1 },
+    onReplace(handler: (value: typeof initial) => void) { replaced = handler; return { dispose() { replaced = undefined } } }
+  }
+  let received: typeof initial | undefined
+  const subscription = subscribeDocSession(session, value => { received = value })
+  assert.equal(received, initial)
+  assert.equal(changes, 0)
+  assert.ok(replaced)
+  subscription.dispose()
+  assert.equal(replaced, undefined)
 })
 
 test('password flow retries once and only prompts for tagged password errors', async () => {

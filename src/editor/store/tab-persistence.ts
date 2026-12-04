@@ -15,9 +15,14 @@ export function restoredTabs(value: unknown, connectionIds: ReadonlySet<string>)
   if (!Array.isArray(value)) return []
   return value.filter((item): item is TabState => {
     if (typeof item !== 'object' || item === null || typeof (item as { id?: unknown }).id !== 'string') return false
-    const tab = item as Partial<TabState> & { connId?: unknown }
-    if (tab.kind === 'connection') return tab.connId === null || connectionIds.has(String(tab.connId))
-    return typeof tab.connId === 'string' && connectionIds.has(tab.connId) &&
-      ['console', 'table', 'ddl'].includes(tab.kind ?? '') && typeof tab.title === 'string'
+    const tab = item as Record<string, unknown>
+    if (typeof tab.title !== 'string') return false
+    if (tab.kind === 'connection') return tab.connId === null || typeof tab.connId === 'string' && connectionIds.has(tab.connId)
+    if (typeof tab.connId !== 'string' || !connectionIds.has(tab.connId)) return false
+    if (tab.kind === 'console') return typeof tab.consoleId === 'string' && /^k-[a-f0-9]{8}$/.test(tab.consoleId)
+    if (tab.kind === 'table') return typeof tab.schema === 'string' && typeof tab.table === 'string'
+    if (tab.kind === 'ddl') return typeof tab.schema === 'string' && typeof tab.name === 'string' &&
+      (tab.objectKind === 'table' || tab.objectKind === 'view' || tab.objectKind === 'matview')
+    return false
   })
 }
