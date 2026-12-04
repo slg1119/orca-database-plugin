@@ -25140,6 +25140,8 @@ function ConsoleTab(props) {
       elapsedMs: Math.max(0, Date.now() - (jobStartedAtRef.current || Date.now())),
       ok
     }));
+    const firstRows = jobState.statements.find((statement) => statement.outcome?.kind === "rows");
+    if (ok && firstRows?.outcome?.kind === "rows") setActiveTab(firstRows.outcome.resultId);
   }, [jobState]);
   return /* @__PURE__ */ a4("main", { class: "dbx-console", ref: consoleRoot, style: { borderTopColor: connectionColor2(conn), gridTemplateRows: `auto minmax(80px, ${editorPercent}fr) 8px minmax(80px, ${100 - editorPercent}fr)` }, children: [
     /* @__PURE__ */ a4("header", { class: "dbx-console-toolbar", children: [
