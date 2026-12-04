@@ -1,4 +1,4 @@
-import { open, readFile, stat, writeFile } from 'node:fs/promises'
+import { open, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, extname, isAbsolute, join, relative, sep } from 'node:path'
 import { appError } from '../../shared/protocol.ts'
 import type { ConnectionConfig } from '../../shared/model.ts'
@@ -18,6 +18,8 @@ const MAX_WORKSPACE_RECORDS = 50
 const MAX_DOCUMENT_BYTES = 64 * 1024 * 1024
 const MAX_PANEL_DOCUMENT_BYTES = 1024 * 1024
 const DEFAULT_TOOLTIP = 'Open last database workspace'
+const NEW_DOCUMENT_NAME = 'database.orcadb'
+const NEW_DOCUMENT = '{"format":1,"connections":[]}\n'
 const OPEN_LAST_NOTICE = 'No database workspace yet. Create one from the + menu: New database workspace.'
 const PANEL_FILE_UNAVAILABLE = 'The last database workspace file is unavailable or could not be read.'
 
@@ -244,6 +246,50 @@ async function showNoWorkspace(context: WorkerContext, signal: AbortSignal): Pro
   }, { signal })
 }
 
+/**
+ * With nothing recorded for the focused workspace, opens a database file from its root, creating
+ * database.orcadb from the empty template when there is none, so the DB button always opens
+ * something. Returns false when the focused workspace is unknown, remote or not writable.
+ */
+async function openInFocusedWorkspace(
+  context: WorkerContext,
+  focusedWorkspaceId: string | undefined,
+  history: WorkspaceHistory,
+  signal: AbortSignal
+): Promise<boolean> {
+  if (!focusedWorkspaceId) return false
+  const { orca } = context
+  try {
+    const { workspaces } = await orca.host.call('workspace.list', {}, { signal })
+    const focused = workspaces.find(item => item.id === focusedWorkspaceId)
+    if (!focused || !isLocalWorkspace(focused)) return false
+    const names = (await readdir(focused.path, { withFileTypes: true }))
+      .filter(entry => entry.isFile() && entry.name.toLowerCase().endsWith('.orcadb'))
+      .map(entry => entry.name)
+      .sort((a, b) => (a === NEW_DOCUMENT_NAME ? -1 : b === NEW_DOCUMENT_NAME ? 1 : a.localeCompare(b)))
+    let name = names[0]
+    if (!name) {
+      name = NEW_DOCUMENT_NAME
+      try {
+        await writeFile(join(focused.path, name), NEW_DOCUMENT, { flag: 'wx' })
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      }
+    }
+    const path = join(focused.path, name)
+    history.byWorkspace = limitWorkspaceRecords({
+      ...history.byWorkspace,
+      [focused.id]: { path, name, at: Date.now() }
+    })
+    await writeWorkspaceHistory(context, history)
+    await orca.host.call('editor.open', { workspaceId: focused.id, path: name }, { signal })
+    return true
+  } catch (error) {
+    orca.log(`Could not open a database workspace in the focused workspace: ${String(error)}`)
+    return false
+  }
+}
+
 async function openLastWorkspace(context: WorkerContext, signal: AbortSignal): Promise<void> {
   const { orca } = context
   let focusedWorkspaceId: string | undefined
@@ -273,7 +319,7 @@ async function openLastWorkspace(context: WorkerContext, signal: AbortSignal): P
 
   const stored = history.last
   if (!stored) {
-    await showNoWorkspace(context, signal)
+    if (!await openInFocusedWorkspace(context, focusedWorkspaceId, history, signal)) await showNoWorkspace(context, signal)
     return
   }
 
@@ -303,7 +349,7 @@ async function openLastWorkspace(context: WorkerContext, signal: AbortSignal): P
 
   const workspace = workspaces.find(item => item.id === stored.workspaceId)
   if (!workspace) {
-    await showNoWorkspace(context, signal)
+    if (!await openInFocusedWorkspace(context, focusedWorkspaceId, history, signal)) await showNoWorkspace(context, signal)
     return
   }
 

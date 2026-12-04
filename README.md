@@ -37,7 +37,9 @@ database file into the root of the current workspace (an identical copy is
 reused, an existing different file is never overwritten) and opens it there,
 because Orca opens only files inside a tab's own workspace. The copy holds
 connections only; passwords are never stored in it. Remote and WSL workspaces
-fall back to switching to the workspace that contains the file.
+fall back to switching to the workspace that contains the file. With no recorded
+file at all, it opens a `.orcadb` file from the current workspace root, or creates
+an empty `database.orcadb` there.
 
 ## Layout and shortcuts
 
