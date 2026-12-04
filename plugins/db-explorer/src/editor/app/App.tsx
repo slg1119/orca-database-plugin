@@ -1,5 +1,5 @@
 import { useEffect } from 'preact/hooks'
-import { doc, docError, readOnlyDoc, updateDoc } from '../store/doc.ts'
+import { doc, docError, docSyncError, readOnlyDoc, updateDoc } from '../store/doc.ts'
 import { activeTabId, closeTab, openTab, restoreTabs, tabs, type TabState } from '../store/tabs.ts'
 import { makeConnection } from '../connection/ConnectionForm.tsx'
 import { Explorer } from '../explorer/Explorer.tsx'
@@ -50,6 +50,7 @@ export function App() {
       {readOnlyDoc.value && <span class="readonly-banner">Document is read only</span>}
       <button type="button" class="header-add" disabled={readOnlyDoc.value} onClick={addConnection}>＋ Add connection</button>
     </header>
+    {docSyncError.value && <div class="error-panel workspace-sync-error" role="alert"><p>{docSyncError.value}</p></div>}
     {connections.length === 0 && tabs.value.length === 0 ? <main class="welcome-state">
       <div class="welcome-art"><span>⌘</span><i>▧</i></div>
       <p class="eyebrow">A DATABASE WORKSPACE</p><h1>Bring your databases together.</h1>

@@ -27,6 +27,11 @@ orca plugin dev load .
 In Orca, choose **New file → New database workspace**. The workspace is a
 plain `.orcadb` file that can be saved with your project.
 
+## Saving
+
+Workspace changes are sent to the Orca tab immediately. Save with **⌘/Ctrl+S**
+or turn on Orca's autosave. Credentials never go into the workspace file.
+
 ## Connections and credentials
 
 Connection details stored in the workspace are safe to commit: they include
