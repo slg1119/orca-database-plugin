@@ -1,54 +1,79 @@
 # DB Explorer
 
-An Orca desktop plugin for browsing PostgreSQL, MySQL and Oracle schemas,
-running SQL consoles and viewing results in a single `.orcadb` workspace.
+DB Explorer is a DataGrip-like database browser for PostgreSQL, MySQL, and
+Oracle. It opens a `.orcadb` workspace in Orca with a schema explorer, SQL
+consoles, paged result grids, table tabs, DDL views, and CSV, JSON, SQL INSERT,
+and Markdown export.
 
-## Load a development folder
+## Install and create a workspace
 
-From this plugin directory, using Node.js 22.18 or newer and the Orca CLI:
+Build and load the development folder from the repository root:
 
 ```sh
+cd plugins/db-explorer
 npm ci
 orca plugin types .
 npm run build
-orca plugin dev load .
+cd ../..
+orca plugin dev load plugins/db-explorer
 ```
 
-Review the requested capabilities and approve the development plugin in Orca.
-Create a **New database workspace** from Orca's new-file menu or open an
-existing `.orcadb` file.
+In Orca, choose **New file → New database workspace**. The workspace is a
+plain `.orcadb` file that can be saved with your project.
 
-## Build
+## Connections and credentials
+
+Connection details stored in the workspace are safe to commit: they include
+the database host, port, name or service, TLS mode, SSH host and port, and
+optional schema filter. User names, passwords, CA or wallet paths, and SSH
+user, key path, and authentication details stay in that user's Orca storage.
+Passwords and SSH secrets use the operating system keychain when available.
+
+Connections can be marked read-only. TLS supports disabled, required,
+certificate verification, and full host verification modes. SSH connections
+use a local port-forward and support the SSH agent, a private key, or a
+password. TLS and SSH credentials remain local to each machine.
+
+## SQL and results
+
+- Run the statement at the cursor with **⌘/Ctrl+Enter**; run the whole script
+  with **Shift+⌘/Ctrl+Enter**. Press **Escape** to cancel a running query.
+- Result and table tabs page 200 rows at a time. The console row limit defaults
+  to 500 and can be set to 100, 500, 1,000, or 5,000; **Fetch all** is capped
+  at 100,000 rows.
+- Select cells in a grid and press **⌘/Ctrl+C** to copy them as TSV. Grid
+  exports are capped at 100,000 rows and 64 MiB.
+- SQL scripts are limited to 64 KiB. Dangerous statements require confirmation,
+  and read-only connections reject writes.
+
+## Known limitations
+
+- Oracle Thin console temporal values have millisecond precision. Timestamp
+  values with a time zone are normalized to UTC; timezone-naive values retain
+  their date and time fields. Table tabs read temporal values as text from
+  Oracle, preserving the database's available precision.
+- Oracle Thin cancellation can wait for `DBMS_SESSION.SLEEP` to finish before
+  the query returns.
+- MySQL does not report a syntax-error position, so the editor cannot mark the
+  failing character for those errors.
+
+## Development
+
+Requires Node.js 22.18 or newer and the Orca CLI. From this directory:
 
 ```sh
 npm run typecheck
+npm test
 npm run build
 npm run build:dev
+npm run it:up
+DB_IT=1 npm run test:it
 ```
 
-The production build generates `dist/`, `editor/` and
-`THIRD_PARTY_NOTICES.txt`. Commit these artifacts with the source because
-Orca does not build plugins on installation. If the editor mock is available,
-the dev build also emits the ignored `editor/dev.html` and `editor/dev-assets/`.
-Rebuild for production before committing.
-
-## Test
-
-```sh
-npm test
-npm run test:unit
-orca plugin validate .
-orca plugin check .
-```
-
-Database integration tests are opt-in (`npm run test:it`).
-
-## Documentation to be completed by the team
-
-- Connection settings, credentials, TLS and SSH
-- Schema browsing, SQL consoles, results and export
-- Integration test setup and troubleshooting
+The `--dev` build creates `editor/dev.html` with a browser mock worker. The
+integration tests use PostgreSQL on port 55432, MySQL on 53306, Oracle on 51521,
+and SSH on 52222; stop the test services with `npm run it:down`.
 
 ## License
 
-MIT. Bundled dependencies are listed in `THIRD_PARTY_NOTICES.txt`.
+MIT. Bundled dependency licenses are generated in `THIRD_PARTY_NOTICES.txt`.
