@@ -912,7 +912,7 @@ function registerResultHandlers(context) {
 }
 
 // src/worker/handlers/workspace.ts
-import { open, readFile as readFile2, stat as stat2, writeFile } from "node:fs/promises";
+import { open, readdir, readFile as readFile2, stat as stat2, writeFile } from "node:fs/promises";
 import { basename as basename2, extname, isAbsolute, join as join2, relative, sep } from "node:path";
 
 // src/shared/orcadb.ts
@@ -1042,6 +1042,8 @@ var MAX_WORKSPACE_RECORDS = 50;
 var MAX_DOCUMENT_BYTES = 64 * 1024 * 1024;
 var MAX_PANEL_DOCUMENT_BYTES = 1024 * 1024;
 var DEFAULT_TOOLTIP = "Open last database workspace";
+var NEW_DOCUMENT_NAME = "database.orcadb";
+var NEW_DOCUMENT = '{"format":1,"connections":[]}\n';
 var OPEN_LAST_NOTICE = "No database workspace yet. Create one from the + menu: New database workspace.";
 var PANEL_FILE_UNAVAILABLE = "The last database workspace file is unavailable or could not be read.";
 function invalidNoteInput() {
@@ -1217,6 +1219,36 @@ async function showNoWorkspace(context, signal) {
     body: OPEN_LAST_NOTICE
   }, { signal });
 }
+async function openInFocusedWorkspace(context, focusedWorkspaceId, history, signal) {
+  if (!focusedWorkspaceId) return false;
+  const { orca } = context;
+  try {
+    const { workspaces } = await orca.host.call("workspace.list", {}, { signal });
+    const focused = workspaces.find((item) => item.id === focusedWorkspaceId);
+    if (!focused || !isLocalWorkspace(focused)) return false;
+    const names = (await readdir(focused.path, { withFileTypes: true })).filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith(".orcadb")).map((entry) => entry.name).sort((a, b) => a === NEW_DOCUMENT_NAME ? -1 : b === NEW_DOCUMENT_NAME ? 1 : a.localeCompare(b));
+    let name = names[0];
+    if (!name) {
+      name = NEW_DOCUMENT_NAME;
+      try {
+        await writeFile(join2(focused.path, name), NEW_DOCUMENT, { flag: "wx" });
+      } catch (error) {
+        if (error.code !== "EEXIST") throw error;
+      }
+    }
+    const path2 = join2(focused.path, name);
+    history.byWorkspace = limitWorkspaceRecords({
+      ...history.byWorkspace,
+      [focused.id]: { path: path2, name, at: Date.now() }
+    });
+    await writeWorkspaceHistory(context, history);
+    await orca.host.call("editor.open", { workspaceId: focused.id, path: name }, { signal });
+    return true;
+  } catch (error) {
+    orca.log(`Could not open a database workspace in the focused workspace: ${String(error)}`);
+    return false;
+  }
+}
 async function openLastWorkspace(context, signal) {
   const { orca } = context;
   let focusedWorkspaceId;
@@ -1244,7 +1276,7 @@ async function openLastWorkspace(context, signal) {
   }
   const stored = history.last;
   if (!stored) {
-    await showNoWorkspace(context, signal);
+    if (!await openInFocusedWorkspace(context, focusedWorkspaceId, history, signal)) await showNoWorkspace(context, signal);
     return;
   }
   const { workspaces } = await orca.host.call("workspace.list", {}, { signal });
@@ -1268,7 +1300,7 @@ async function openLastWorkspace(context, signal) {
   }
   const workspace = workspaces.find((item) => item.id === stored.workspaceId);
   if (!workspace) {
-    await showNoWorkspace(context, signal);
+    if (!await openInFocusedWorkspace(context, focusedWorkspaceId, history, signal)) await showNoWorkspace(context, signal);
     return;
   }
   await orca.host.call("workspace.open", { workspaceId: workspace.id }, { signal });
@@ -2754,7 +2786,7 @@ var SessionManager = class {
 };
 
 // src/worker/index.ts
-var VERSION = "1.2.1";
+var VERSION = "1.2.2";
 var currentContext;
 function activate(orca) {
   const credentials = createCredentials(orca);
