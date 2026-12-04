@@ -24906,7 +24906,7 @@ var PageCache = class {
     if (inFlight) return inFlight;
     const source = this.source;
     const offset = pageIndex * this.pageSize;
-    const request2 = source.load(offset, this.pageSize).then((page) => {
+    const request2 = this.loadPage(source, offset).then((page) => {
       if (this.source === source) {
         this.pages.set(pageIndex, page);
         while (this.pages.size > this.maxPages) this.pages.delete(this.pages.keys().next().value);
@@ -24917,6 +24917,24 @@ var PageCache = class {
     });
     this.pending.set(pageIndex, request2);
     return request2;
+  }
+  async loadPage(source, offset) {
+    const rows = [];
+    let total = null;
+    let hasMore = false;
+    while (rows.length < this.pageSize) {
+      const requestOffset = offset + rows.length;
+      const page = await source.load(requestOffset, this.pageSize - rows.length);
+      rows.push(...page.rows);
+      if (page.total !== null) total = page.total;
+      hasMore = page.hasMore || total !== null && offset + rows.length < total;
+      if (!page.rows.length) {
+        if (hasMore) throw new Error("Grid source returned no rows while more rows are available");
+        break;
+      }
+      if (!hasMore || rows.length >= this.pageSize) break;
+    }
+    return { rows, total, hasMore };
   }
   async getRow(rowIndex) {
     if (!Number.isSafeInteger(rowIndex) || rowIndex < 0) return void 0;
@@ -25665,23 +25683,18 @@ function ResultGrid(props) {
   const source = w2(() => ({
     columns: props.columns,
     async load(offset, limit) {
-      const rows = [];
-      let total = 0;
-      let hasMore = true;
-      while (rows.length < limit && hasMore) {
-        const page = await props.services.request("result.page", {
-          resultId: props.resultId,
-          offset: offset + rows.length,
-          limit: limit - rows.length,
-          sort,
-          filter: protocolFilter
-        });
-        rows.push(...page.rows);
-        total = page.filteredRows;
-        hasMore = offset + rows.length < total;
-        if (!page.rows.length) break;
-      }
-      return { rows, total, hasMore };
+      const page = await props.services.request("result.page", {
+        resultId: props.resultId,
+        offset,
+        limit,
+        sort,
+        filter: protocolFilter
+      });
+      return {
+        rows: page.rows,
+        total: page.filteredRows,
+        hasMore: offset + page.rows.length < page.filteredRows
+      };
     },
     async cell(row, col) {
       return props.services.request("result.cell", {
@@ -25783,31 +25796,24 @@ function TableTab(props) {
     return {
       columns,
       async load(offset, limit) {
-        const rows = [];
-        let hasMore = true;
         try {
-          while (rows.length < limit && hasMore) {
-            const page = await props.services.withPassword(props.conn, () => props.services.request("table.page", {
-              conn: props.conn,
-              schema: props.schema,
-              table: props.table,
-              offset: offset + rows.length,
-              limit: limit - rows.length,
-              sort: tableSort,
-              filter: tableFilter
-            }));
-            columns.splice(0, columns.length, ...page.columns);
-            knownColumns.current = page.columns;
-            rows.push(...page.rows);
-            hasMore = page.hasMore;
-            if (!page.rows.length) break;
-          }
+          const page = await props.services.withPassword(props.conn, () => props.services.request("table.page", {
+            conn: props.conn,
+            schema: props.schema,
+            table: props.table,
+            offset,
+            limit,
+            sort: tableSort,
+            filter: tableFilter
+          }));
+          columns.splice(0, columns.length, ...page.columns);
+          knownColumns.current = page.columns;
+          const known = currentCount.current?.exact ? currentCount.current.count : null;
+          return { rows: page.rows, total: known, hasMore: page.hasMore };
         } catch (error) {
           if (tableFilter.where) setWhereError(error instanceof Error ? error.message : String(error));
           throw error;
         }
-        const known = currentCount.current?.exact ? currentCount.current.count : null;
-        return { rows, total: known, hasMore };
       },
       async cell(row, col) {
         const column = columns[col];
