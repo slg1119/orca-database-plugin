@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { emptyDoc, mergeOrcadb, newConnectionId, parseOrcadb, serializeOrcadb } from '../../../src/shared/orcadb.ts'
+import { emptyDoc, mergeOrcadb, newConnectionId, parseOrcadb, serializeOrcadb, unsupportedConnections } from '../../../src/shared/orcadb.ts'
 import type { OrcadbDoc } from '../../../src/shared/orcadb.ts'
 import type { ConnectionConfig } from '../../../src/shared/model.ts'
 
@@ -94,8 +94,7 @@ const invalid: [string, RegExp][] = [
   ...([
     ['id', 4, /connections\[2\]\.id.*string/],
     ['name', null, /connections\[2\]\.name.*string/],
-    ['driver', 'db2', /connections\[2\]\.driver.*postgres.*mysql.*oracle.*sqlite/],
-    ['driver', 1, /connections\[2\]\.driver/],
+    ['driver', 1, /connections\[2\]\.driver must be a string/],
     ['host', false, /connections\[2\]\.host.*string/],
     ['port', '5432', /connections\[2\]\.port must be an integer/],
     ['port', 12.5, /connections\[2\]\.port must be an integer/],
@@ -179,4 +178,23 @@ test('new ids have eight lowercase hex digits and never collide with taken ids',
     assert.ok(!ids.has(id))
     ids.add(id)
   }
+})
+
+test('connections with a driver this version does not know are set aside and saved back unchanged', () => {
+  const future = { id: 'c-future', name: 'Cache', driver: 'cassandra', hosts: ['a', 'b'], keyspace: 'app' }
+  const text = JSON.stringify({ format: 1, connections: [conn('a'), future, sqliteConn] })
+  const parsed = parseOrcadb(text)
+  assert.equal(parsed.ok, true)
+  if (!parsed.ok) return
+  assert.deepEqual(parsed.doc.connections.map(item => item.id), ['a', 'c-sqlite'])
+  assert.deepEqual(unsupportedConnections(parsed.doc), [future])
+  const saved = JSON.parse(serializeOrcadb(parsed.doc))
+  assert.deepEqual(saved.connections.map((item: { id: string }) => item.id), ['a', 'c-sqlite', 'c-future'])
+  assert.deepEqual(saved.connections[2], future)
+  assert.equal(Object.keys(saved).some(key => key.startsWith('__')), false)
+})
+
+test('an unknown driver entry still needs a string id and name', () => {
+  const result = parseOrcadb(JSON.stringify({ format: 1, connections: [{ id: 'x', driver: 'cassandra' }] }))
+  assert.equal(result.ok, false)
 })

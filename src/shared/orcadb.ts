@@ -12,6 +12,16 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+const KNOWN_DRIVERS = new Set(['postgres', 'mysql', 'oracle', 'sqlite'])
+/** Where connections for drivers this version does not know wait until the document is saved. */
+const UNSUPPORTED_KEY = '__unsupportedConnections'
+
+/** Connections in the file whose driver needs a newer DB Explorer. They are kept as written. */
+export function unsupportedConnections(doc: OrcadbDoc): Record<string, unknown>[] {
+  const value = doc[UNSUPPORTED_KEY]
+  return Array.isArray(value) ? value as Record<string, unknown>[] : []
+}
+
 export function emptyDoc(): OrcadbDoc {
   return { format: 1, connections: [] }
 }
@@ -29,15 +39,21 @@ export function parseOrcadb(text: string): ParseResult {
   if (!isObject(value)) return fail('Document must be an object')
   if (value.format !== 1) return fail('format must be 1')
   if (!Array.isArray(value.connections)) return fail('connections must be an array')
+  const known: unknown[] = []
+  const unsupported: Record<string, unknown>[] = []
   for (const [index, connection] of value.connections.entries()) {
     const path = `connections[${index}]`
     if (!isObject(connection)) return fail(`${path} must be an object`)
     for (const key of ['id', 'name']) {
       if (typeof connection[key] !== 'string') return fail(`${path}.${key} must be a string`)
     }
-    if (connection.driver !== 'postgres' && connection.driver !== 'mysql' && connection.driver !== 'oracle' && connection.driver !== 'sqlite') {
-      return fail(`${path}.driver must be postgres, mysql, oracle or sqlite`)
+    if (typeof connection.driver !== 'string') return fail(`${path}.driver must be a string`)
+    // A newer DB Explorer may add drivers: keep those connections instead of rejecting the file.
+    if (!KNOWN_DRIVERS.has(connection.driver)) {
+      unsupported.push(connection)
+      continue
     }
+    known.push(connection)
     if (connection.driver === 'sqlite') {
       if (typeof connection.file !== 'string' || !connection.file.trim()) return fail(`${path}.file must be a non-empty string`)
     } else {
@@ -45,7 +61,10 @@ export function parseOrcadb(text: string): ParseResult {
       if (!Number.isInteger(connection.port)) return fail(`${path}.port must be an integer`)
     }
   }
-  return { ok: true, doc: value as OrcadbDoc }
+  const doc = { ...value, connections: known } as OrcadbDoc
+  delete doc[UNSUPPORTED_KEY]
+  if (unsupported.length) doc[UNSUPPORTED_KEY] = unsupported
+  return { ok: true, doc }
 }
 
 function orderKeys(value: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {
@@ -71,7 +90,8 @@ export function serializeOrcadb(doc: OrcadbDoc): string {
     }
     return ordered
   })
-  return JSON.stringify(orderKeys({ ...doc, connections }, docKeys), null, 2) + '\n'
+  const { [UNSUPPORTED_KEY]: _unsupported, ...rest } = doc
+  return JSON.stringify(orderKeys({ ...rest, connections: [...connections, ...unsupportedConnections(doc)] }, docKeys), null, 2) + '\n'
 }
 
 /** JSON objects may have reordered keys without any semantic change. */
