@@ -1,11 +1,4 @@
 .dbx-console {
-  --dbx-bg: var(--orca-editor-background, var(--orca-background, #fff));
-  --dbx-panel: var(--orca-panel, #f6f7f9);
-  --dbx-text: var(--orca-text, #252a31);
-  --dbx-muted: var(--orca-muted, #77808c);
-  --dbx-border: var(--orca-border, #dfe3e8);
-  --dbx-accent: var(--orca-accent, #3674d8);
-  --dbx-danger: var(--orca-danger, #c63535);
   box-sizing: border-box;
   display: grid;
   grid-template-rows: auto minmax(160px, 1fr) minmax(150px, 38%);
@@ -13,10 +6,10 @@
   height: 100%;
   min-height: 360px;
   overflow: hidden;
-  color: var(--dbx-text);
+  color: var(--dbx-fg);
   background: var(--dbx-bg);
   border-top: 3px solid var(--dbx-accent);
-  font: 13px/1.45 var(--orca-font-family, system-ui, sans-serif);
+  font: 13px/1.45 system-ui, sans-serif;
 }
 
 .dbx-console *,
@@ -35,9 +28,9 @@
 .dbx-console button,
 .dbx-console select,
 .dbx-console input {
-  border: 1px solid var(--dbx-border);
-  border-radius: var(--orca-radius-control, 6px);
-  background: var(--orca-control-background, var(--dbx-bg));
+  border: 1px solid var(--dbx-line);
+  border-radius: 5px;
+  background: var(--dbx-bg);
 }
 
 .dbx-console button {
@@ -47,7 +40,7 @@
 }
 
 .dbx-console button:hover:not(:disabled) {
-  background: var(--orca-hover, var(--dbx-panel));
+  background: var(--dbx-surface-soft);
 }
 
 .dbx-console button:disabled {
@@ -62,8 +55,8 @@
   gap: 12px;
   min-height: 44px;
   padding: 6px 10px;
-  border-bottom: 1px solid var(--dbx-border);
-  background: var(--orca-toolbar-background, var(--dbx-panel));
+  border-bottom: 1px solid var(--dbx-line);
+  background: var(--dbx-surface);
 }
 
 .dbx-console-actions,
@@ -75,7 +68,7 @@
 }
 
 .dbx-console-actions > button:first-child {
-  color: var(--orca-accent-foreground, #fff);
+  color: var(--dbx-accent-fg);
   border-color: var(--dbx-accent);
   background: var(--dbx-accent);
 }
@@ -96,10 +89,10 @@
 
 .dbx-readonly-badge {
   padding: 3px 8px;
-  color: var(--orca-warning-foreground, #815a00);
-  border: 1px solid var(--orca-warning-border, #e7c76d);
+  color: var(--dbx-warning-fg);
+  border: 1px solid var(--dbx-warning-line);
   border-radius: 999px;
-  background: var(--orca-warning-background, #fff7d7);
+  background: var(--dbx-warning-soft);
   font-size: 11px;
   font-weight: 650;
 }
@@ -115,7 +108,7 @@
 .dbx-spinner {
   width: 12px;
   height: 12px;
-  border: 2px solid var(--dbx-border);
+  border: 2px solid var(--dbx-line);
   border-top-color: var(--dbx-accent);
   border-radius: 50%;
   animation: dbx-spin .8s linear infinite;
@@ -139,7 +132,7 @@
 
 .dbx-editor-host .cm-scroller {
   overflow: auto;
-  font-family: var(--orca-monospace-font-family, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-family: var(--dbx-mono);
 }
 
 .dbx-editor-error-label {
@@ -159,8 +152,8 @@
   position: relative;
   min-height: 0;
   overflow: hidden;
-  border-top: 1px solid var(--dbx-border);
-  background: var(--orca-output-background, var(--dbx-bg));
+  border-top: 1px solid var(--dbx-line);
+  background: var(--dbx-bg);
 }
 
 .dbx-result-tabs {
@@ -169,8 +162,8 @@
   gap: 2px;
   height: 34px;
   padding: 0 8px;
-  border-bottom: 1px solid var(--dbx-border);
-  background: var(--dbx-panel);
+  border-bottom: 1px solid var(--dbx-line);
+  background: var(--dbx-surface);
 }
 
 .dbx-result-tabs button {
@@ -183,7 +176,7 @@
 }
 
 .dbx-result-tabs button.active {
-  color: var(--dbx-text);
+  color: var(--dbx-fg);
   border-bottom: 2px solid var(--dbx-accent);
   font-weight: 650;
 }
@@ -201,7 +194,7 @@
   gap: 10px;
   min-height: 27px;
   padding: 4px 2px;
-  border-bottom: 1px solid color-mix(in srgb, var(--dbx-border) 65%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--dbx-line) 65%, transparent);
 }
 
 .dbx-output-line time,
@@ -212,8 +205,8 @@
 
 .dbx-output-line code {
   overflow: hidden;
-  color: var(--dbx-text);
-  font-family: var(--orca-monospace-font-family, ui-monospace, SFMono-Regular, Consolas, monospace);
+  color: var(--dbx-fg);
+  font-family: var(--dbx-mono);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -230,9 +223,9 @@
 .dbx-session-warning {
   margin: 2px 0 8px;
   padding: 6px 9px;
-  color: var(--orca-warning-foreground, #815a00);
-  border-left: 3px solid var(--orca-warning, #c28a12);
-  background: var(--orca-warning-background, #fff7d7);
+  color: var(--dbx-warning-fg);
+  border-left: 3px solid var(--dbx-warning);
+  background: var(--dbx-warning-soft);
 }
 
 .dbx-empty-output {
@@ -254,9 +247,9 @@
   flex-direction: column;
   width: min(420px, 90%);
   padding: 10px;
-  border-left: 1px solid var(--dbx-border);
-  background: var(--orca-panel, var(--dbx-bg));
-  box-shadow: var(--orca-shadow-panel, -8px 0 24px rgb(0 0 0 / 12%));
+  border-left: 1px solid var(--dbx-line);
+  background: var(--dbx-surface);
+  box-shadow: -8px 0 24px rgb(0 0 0 / 12%);
 }
 
 .dbx-history-header {
@@ -288,7 +281,7 @@
 }
 
 .dbx-history-panel li + li {
-  border-top: 1px solid var(--dbx-border);
+  border-top: 1px solid var(--dbx-line);
 }
 
 .dbx-history-panel li button {
