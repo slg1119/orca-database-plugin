@@ -89,6 +89,7 @@ export class SessionManager {
     target: ResolvedTarget
     releaseTunnel: () => Promise<void>
     hasPassword: boolean
+    hasUser: boolean
   }> {
     if (!conn || typeof conn.id !== 'string' || !conn.id || typeof conn.host !== 'string' || !Number.isInteger(conn.port)) {
       throw appError('invalid', 'Connection settings are incomplete')
@@ -145,7 +146,8 @@ export class SessionManager {
         purpose
       },
       releaseTunnel,
-      hasPassword: password !== null
+      hasPassword: password !== null,
+      hasUser: Boolean(local.user?.trim())
     }
   }
 
@@ -200,11 +202,13 @@ export class SessionManager {
     this.state(conn.id, 'connecting')
     let releaseTunnel: () => Promise<void> = async () => {}
     let hasPassword = false
+    let hasUser = true
     let driver: Driver | undefined
     try {
       const resolved = await this.makeTarget(conn, purpose, true)
       releaseTunnel = resolved.releaseTunnel
       hasPassword = resolved.hasPassword
+      hasUser = resolved.hasUser
       driver = await loadDriver(conn.driver)
       const raw = await driver.open(resolved.target)
       let released = false
@@ -225,7 +229,7 @@ export class SessionManager {
       await releaseTunnel()
       this.state(conn.id, 'error', error instanceof Error ? error.message : String(error))
       if (isTagged(error)) throw error
-      if (driver) throw mapDriverError(driver, error, { hasPassword })
+      if (driver) throw mapDriverError(driver, error, { hasPassword, hasUser })
       throw error
     }
   }

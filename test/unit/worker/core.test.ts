@@ -318,7 +318,24 @@ test('missing database passwords request one and stored session passwords report
   driver.setOptions({ openError: Object.assign(new Error('password authentication failed'), { code: 'auth_failed' }) })
   try {
     await assert.rejects(mounted.request('conn.test', { conn: fakeConnection }), error => parseAppError(error).code === 'needs_password')
+    await mounted.request('conn.saveLocal', { connId: fakeConnection.id, local: { user: 'alice' }, secrets: {} })
     await mounted.request('conn.setSessionPassword', { connId: fakeConnection.id, password: 'wrong', save: false })
+    await assert.rejects(mounted.request('conn.test', { conn: fakeConnection }), error => parseAppError(error).code === 'auth_failed')
+  } finally {
+    await finish(mounted)
+  }
+})
+
+test('an auth failure with no database user asks for the user instead of a password', async () => {
+  const mounted = await mount()
+  driver.setOptions({ openError: Object.assign(new Error('password authentication failed for user "me"'), { code: 'auth_failed' }) })
+  try {
+    await mounted.request('conn.setSessionPassword', { connId: fakeConnection.id, password: 'secret', save: false })
+    await assert.rejects(mounted.request('conn.test', { conn: fakeConnection }), error => {
+      const parsed = parseAppError(error)
+      return parsed.code === 'invalid' && parsed.message.startsWith('The database user is not set on this machine')
+    })
+    await mounted.request('conn.saveLocal', { connId: fakeConnection.id, local: { user: 'alice' }, secrets: {} })
     await assert.rejects(mounted.request('conn.test', { conn: fakeConnection }), error => parseAppError(error).code === 'auth_failed')
   } finally {
     await finish(mounted)
