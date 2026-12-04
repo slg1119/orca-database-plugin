@@ -167,20 +167,17 @@ export function PanelApp(): JSX.Element {
     <header class="dbx-panel-header">
       <div class="dbx-panel-heading">
         <strong>DB Explorer</strong>
-        <span class="dbx-panel-workspace-name" title={workspace?.name ?? 'No database workspace yet'}>
-          {workspace?.name ?? 'No database workspace yet'}
+        <span class="dbx-panel-workspace-name" title={workspace?.name ?? 'No database file'}>
+          {workspace?.name ?? 'No database file'}
         </span>
       </div>
       <div class="dbx-panel-header-actions">
         <button type="button" class="icon-button" aria-label="Refresh workspace" title="Refresh workspace" disabled={refreshing} onClick={() => void refresh()}>
           {refreshing ? '…' : '↻'}
         </button>
-        <button type="button" onClick={() => void openWorkspace()}>Open workspace</button>
+        {workspace && <button type="button" title="Open this database file in a tab" onClick={() => void openWorkspace()}>Open in tab</button>}
       </div>
     </header>
-    {!workspace && <button type="button" class="primary dbx-panel-open-last" onClick={() => void openWorkspace()}>
-      Open last workspace
-    </button>}
     {workspaceError && <div class="dbx-panel-workspace-error" role="alert">{workspaceError}</div>}
 
     {connections.length > 0 ? <nav class="dbx-panel-connections" aria-label="Database connections">
@@ -197,7 +194,10 @@ export function PanelApp(): JSX.Element {
         {connection.readOnly && <span class="dbx-readonly-badge">Read only</span>}
       </button>)}
     </nav> : <div class="dbx-panel-empty">
-      {workspace ? 'This workspace has no connections yet.' : 'Open a .orcadb workspace to choose a connection.'}
+      <p>{workspace ? 'This database file has no connections yet.' : 'This workspace has no database file yet.'}</p>
+      <button type="button" class="primary" onClick={() => void openWorkspace()}>
+        {workspace ? 'Add a connection' : 'Create database.orcadb'}
+      </button>
     </div>}
 
     {activeConnection && <QuickQuery key={`${scope}:${activeConnection.id}`} conn={activeConnection} services={services} />}

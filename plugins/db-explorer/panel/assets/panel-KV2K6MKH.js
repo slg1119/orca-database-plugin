@@ -24225,14 +24225,13 @@ function PanelApp() {
     /* @__PURE__ */ a3("header", { class: "dbx-panel-header", children: [
       /* @__PURE__ */ a3("div", { class: "dbx-panel-heading", children: [
         /* @__PURE__ */ a3("strong", { children: "DB Explorer" }),
-        /* @__PURE__ */ a3("span", { class: "dbx-panel-workspace-name", title: workspace?.name ?? "No database workspace yet", children: workspace?.name ?? "No database workspace yet" })
+        /* @__PURE__ */ a3("span", { class: "dbx-panel-workspace-name", title: workspace?.name ?? "No database file", children: workspace?.name ?? "No database file" })
       ] }),
       /* @__PURE__ */ a3("div", { class: "dbx-panel-header-actions", children: [
         /* @__PURE__ */ a3("button", { type: "button", class: "icon-button", "aria-label": "Refresh workspace", title: "Refresh workspace", disabled: refreshing, onClick: () => void refresh(), children: refreshing ? "\u2026" : "\u21BB" }),
-        /* @__PURE__ */ a3("button", { type: "button", onClick: () => void openWorkspace(), children: "Open workspace" })
+        workspace && /* @__PURE__ */ a3("button", { type: "button", title: "Open this database file in a tab", onClick: () => void openWorkspace(), children: "Open in tab" })
       ] })
     ] }),
-    !workspace && /* @__PURE__ */ a3("button", { type: "button", class: "primary dbx-panel-open-last", onClick: () => void openWorkspace(), children: "Open last workspace" }),
     workspaceError && /* @__PURE__ */ a3("div", { class: "dbx-panel-workspace-error", role: "alert", children: workspaceError }),
     connections.length > 0 ? /* @__PURE__ */ a3("nav", { class: "dbx-panel-connections", "aria-label": "Database connections", children: connections.map((connection) => /* @__PURE__ */ a3(
       "button",
@@ -24249,7 +24248,10 @@ function PanelApp() {
         ]
       },
       connection.id
-    )) }) : /* @__PURE__ */ a3("div", { class: "dbx-panel-empty", children: workspace ? "This workspace has no connections yet." : "Open a .orcadb workspace to choose a connection." }),
+    )) }) : /* @__PURE__ */ a3("div", { class: "dbx-panel-empty", children: [
+      /* @__PURE__ */ a3("p", { children: workspace ? "This database file has no connections yet." : "This workspace has no database file yet." }),
+      /* @__PURE__ */ a3("button", { type: "button", class: "primary", onClick: () => void openWorkspace(), children: workspace ? "Add a connection" : "Create database.orcadb" })
+    ] }),
     activeConnection && /* @__PURE__ */ a3(QuickQuery, { conn: activeConnection, services }, `${scope}:${activeConnection.id}`),
     dialog?.kind === "confirm" && /* @__PURE__ */ a3("div", { class: "modal-backdrop", role: "presentation", onClick: (event) => {
       if (event.target === event.currentTarget) dismissDialog();
