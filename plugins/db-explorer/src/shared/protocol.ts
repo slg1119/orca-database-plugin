@@ -101,6 +101,10 @@ type ValueAnswer = { value: string | null; kind: 'text' | 'hex' }
 declare module 'orca' {
   interface PluginRequests {
     'app.ping': { output: { ok: true; version: string } }
+    'workspace.noteOpened': {
+      input: { workspaceId?: string; sha256: string; size: number }
+      output: null
+    }
 
     'conn.test': { input: Conn; output: { serverVersion: string; latencyMs: number } }
     'conn.getLocal': {

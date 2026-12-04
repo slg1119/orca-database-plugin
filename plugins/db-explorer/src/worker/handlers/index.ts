@@ -6,6 +6,7 @@ import { registerMetaHandlers } from './meta.ts'
 import { registerQueryHandlers } from './query.ts'
 import { registerResultHandlers } from './result.ts'
 import { registerTableHandlers } from './table.ts'
+import { registerWorkspaceHandlers } from './workspace.ts'
 
 export function registerHandlers(context: WorkerContext): void {
   registerConnHandlers(context)
@@ -15,4 +16,5 @@ export function registerHandlers(context: WorkerContext): void {
   registerResultHandlers(context)
   registerTableHandlers(context)
   registerExportHandlers(context)
+  registerWorkspaceHandlers(context)
 }

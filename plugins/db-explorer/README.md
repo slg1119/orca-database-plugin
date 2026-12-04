@@ -27,6 +27,12 @@ orca plugin dev load .
 In Orca, choose **New file → New database workspace**. The workspace is a
 plain `.orcadb` file that can be saved with your project.
 
+## Reopen the last workspace
+
+Use the **DB** status-bar button, run **Open last database workspace** from the
+command palette, or press **⌘/Ctrl+Shift+D**. This searches local workspaces
+only; remote and WSL workspaces are not included.
+
 ## Connections and credentials
 
 Connection details stored in the workspace are safe to commit: they include
