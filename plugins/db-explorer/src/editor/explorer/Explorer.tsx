@@ -3,7 +3,7 @@ import type { ConnectionConfig, ObjectKind, SchemaInfo } from '../../shared/mode
 import { doc, readOnlyDoc, updateDoc } from '../store/doc.ts'
 import { newConsole, openTab, type TabState } from '../store/tabs.ts'
 import type { EditorServices } from '../services.ts'
-import { buildTree, childTreeLevel, reduceTree, treeIndentPx, type NodeLoadState, type TreeAction, type TreeNode, type TreeState } from './tree-model.ts'
+import { buildTree, childTreeLevel, reduceTree, supportsMaterializedViews, treeIndentPx, type NodeLoadState, type TreeAction, type TreeNode, type TreeState } from './tree-model.ts'
 
 type Props = { services: EditorServices; onAddConnection(): void }
 type MenuState = { x: number; y: number; node: TreeNode } | null
@@ -65,15 +65,16 @@ export function Explorer({ services, onAddConnection }: Props) {
         }))
       } else if (node.kind === 'schema' && node.schema) {
         const result = await services.withPassword(conn, () => services.request('meta.objects', { conn, schema: node.schema! }))
+        const hasMaterializedViews = supportsMaterializedViews(conn.driver)
         children = [
           { id: `group:${node.id}:tables`, label: 'Tables', kind: 'group', connId: conn.id, schema: node.schema, collection: 'tables' },
           { id: `group:${node.id}:views`, label: 'Views', kind: 'group', connId: conn.id, schema: node.schema, collection: 'views' },
-          { id: `group:${node.id}:matviews`, label: 'Materialized views', kind: 'group', connId: conn.id, schema: node.schema, collection: 'matviews' }
+          ...(hasMaterializedViews ? [{ id: `group:${node.id}:matviews`, label: 'Materialized views', kind: 'group' as const, connId: conn.id, schema: node.schema, collection: 'matviews' as const }] : [])
         ]
         preloaded = [
           { group: children[0]!, children: result.tables.map(row => objectNode(conn.id, node.schema!, 'table', row.name)) },
           { group: children[1]!, children: result.views.map(row => objectNode(conn.id, node.schema!, 'view', row.name)) },
-          { group: children[2]!, children: result.matviews.map(row => objectNode(conn.id, node.schema!, 'matview', row.name)) }
+          ...(hasMaterializedViews ? [{ group: children[2]!, children: result.matviews.map(row => objectNode(conn.id, node.schema!, 'matview', row.name)) }] : [])
         ]
       } else if (node.kind === 'object' && node.schema && node.name) {
         const result = await services.withPassword(conn, () => services.request('meta.columns', { conn, schema: node.schema!, table: node.name! }))
