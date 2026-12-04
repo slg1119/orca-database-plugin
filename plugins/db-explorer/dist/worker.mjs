@@ -399,7 +399,7 @@ var ExportStore = class {
 function requireConn(value) {
   if (!value || typeof value !== "object") throw Object.assign(new Error("[invalid] Connection is required"), { code: "action_failed" });
   const conn = value;
-  if (!conn.id || !conn.name || !["postgres", "mysql", "oracle"].includes(conn.driver) || !conn.host || !Number.isInteger(conn.port)) {
+  if (!conn.id || !conn.name || !["postgres", "mysql", "oracle", "sqlite"].includes(conn.driver) || (conn.driver === "sqlite" ? typeof conn.file !== "string" || !conn.file.trim() : !conn.host || !Number.isInteger(conn.port))) {
     throw Object.assign(new Error("[invalid] Connection settings are incomplete"), { code: "action_failed" });
   }
   return conn;
@@ -937,13 +937,18 @@ function parseOrcadb(text) {
   for (const [index, connection] of value.connections.entries()) {
     const path2 = `connections[${index}]`;
     if (!isObject(connection)) return fail(`${path2} must be an object`);
-    for (const key of ["id", "name", "host"]) {
+    for (const key of ["id", "name"]) {
       if (typeof connection[key] !== "string") return fail(`${path2}.${key} must be a string`);
     }
-    if (connection.driver !== "postgres" && connection.driver !== "mysql" && connection.driver !== "oracle") {
-      return fail(`${path2}.driver must be postgres, mysql or oracle`);
+    if (connection.driver !== "postgres" && connection.driver !== "mysql" && connection.driver !== "oracle" && connection.driver !== "sqlite") {
+      return fail(`${path2}.driver must be postgres, mysql, oracle or sqlite`);
     }
-    if (!Number.isInteger(connection.port)) return fail(`${path2}.port must be an integer`);
+    if (connection.driver === "sqlite") {
+      if (typeof connection.file !== "string" || !connection.file.trim()) return fail(`${path2}.file must be a non-empty string`);
+    } else {
+      if (typeof connection.host !== "string") return fail(`${path2}.host must be a string`);
+      if (!Number.isInteger(connection.port)) return fail(`${path2}.port must be an integer`);
+    }
   }
   return { ok: true, doc: value };
 }
@@ -1086,10 +1091,13 @@ function panelConnection(connection) {
   const safe = {
     id: connection.id,
     name: connection.name,
-    driver: connection.driver,
-    host: connection.host,
-    port: connection.port
+    driver: connection.driver
   };
+  if (connection.driver === "sqlite") safe.file = connection.file;
+  else {
+    safe.host = connection.host;
+    safe.port = connection.port;
+  }
   if (typeof connection.database === "string") safe.database = connection.database;
   if (typeof connection.connectString === "string") safe.connectString = connection.connectString;
   if (typeof connection.readOnly === "boolean") safe.readOnly = connection.readOnly;
@@ -1480,6 +1488,10 @@ function quotedEnd(sql, start, backslash) {
   }
   return sql.length;
 }
+function bracketedEnd(sql, start) {
+  const end = sql.indexOf("]", start + 1);
+  return end < 0 ? sql.length : end + 1;
+}
 function lineEnd(sql, start) {
   let i = start;
   while (i < sql.length && sql[i] !== "\r" && sql[i] !== "\n") i++;
@@ -1511,18 +1523,20 @@ function scanToken(sql, start, dialect, delimiter) {
   const char = sql[start];
   const mysql = dialect === "mysql";
   const pg = dialect === "postgres";
+  const sqlite = dialect === "sqlite";
   if (isSpace(char)) {
     let end = start + 1;
     while (isSpace(sql[end])) end++;
     return { kind: "space", end };
   }
-  if (char === "-" && sql[start + 1] === "-" && (!mysql || start + 2 === sql.length || isSpace(sql[start + 2])) || mysql && char === "#") {
+  if (char === "-" && sql[start + 1] === "-" && (!mysql || sqlite || start + 2 === sql.length || isSpace(sql[start + 2])) || mysql && char === "#") {
     return { kind: "comment", end: lineEnd(sql, start) };
   }
   if (char === "/" && sql[start + 1] === "*") {
     return { kind: "comment", end: blockCommentEnd(sql, start, pg) };
   }
-  if (char === "'" || char === '"' || mysql && char === "`") {
+  if (sqlite && char === "[") return { kind: "quoted", end: bracketedEnd(sql, start) };
+  if (char === "'" || char === '"' || (mysql || sqlite) && char === "`") {
     return { kind: "quoted", end: quotedEnd(sql, start, mysql && char !== "`") };
   }
   if (pg && (char === "e" || char === "E") && sql[start + 1] === "'") {
@@ -1750,6 +1764,36 @@ function classifyTokens(tokens, dialect) {
   if (first === void 0) return "unknown";
   if (first === "WITH") {
     return tokens.some((token) => dml.has(token)) ? "write" : "read";
+  }
+  if (first === "PRAGMA" && dialect === "sqlite") {
+    if (tokens.includes("=")) return "write";
+    const pragma = tokens[1];
+    const readWithoutArgument = /* @__PURE__ */ new Set([
+      "DATABASE_LIST",
+      "COMPILE_OPTIONS",
+      "PAGE_COUNT",
+      "PAGE_SIZE",
+      "FREELIST_COUNT",
+      "ENCODING",
+      "FOREIGN_KEYS",
+      "QUERY_ONLY",
+      "USER_VERSION",
+      "SCHEMA_VERSION",
+      "APPLICATION_ID",
+      "JOURNAL_MODE"
+    ]);
+    const readWithArgument = /* @__PURE__ */ new Set([
+      "TABLE_INFO",
+      "TABLE_XINFO",
+      "INDEX_LIST",
+      "INDEX_INFO",
+      "INDEX_XINFO",
+      "FOREIGN_KEY_LIST",
+      "INTEGRITY_CHECK",
+      "QUICK_CHECK"
+    ]);
+    if (tokens[2] === "(") return readWithArgument.has(pragma ?? "") ? "read" : "unknown";
+    return readWithoutArgument.has(pragma ?? "") ? "read" : "unknown";
   }
   if (first === "RESET") return dialect === "mysql" ? "write" : "session";
   if (first === "EXPLAIN") {
@@ -2196,6 +2240,7 @@ var ResultStore = class {
 
 // src/worker/sessions.ts
 import { readFile as readFile4 } from "node:fs/promises";
+import { isAbsolute as isAbsolute3 } from "node:path";
 
 // src/worker/drivers/index.ts
 var cache = /* @__PURE__ */ new Map();
@@ -2216,6 +2261,9 @@ async function loadDriver(id) {
         break;
       case "oracle":
         module = await import("./chunks/oracle-35IIKWLU.mjs");
+        break;
+      case "sqlite":
+        module = await import("./chunks/sqlite-B7CUO7B5.mjs");
         break;
     }
     if (module.default.id !== id) throw new Error(`Driver module ${id} exported ${module.default.id}`);
@@ -2301,7 +2349,7 @@ async function probe(spec, expectedFingerprint) {
   const Client = mod.Client ?? mod.default?.Client;
   if (!Client) throw sshError("connect", new Error("ssh2 Client export is unavailable"));
   const client = new Client();
-  return new Promise((resolve2, reject) => {
+  return new Promise((resolve3, reject) => {
     let stage = "connect";
     let settled = false;
     const timeout = setTimeout(() => finishError(sshError(stage, new Error("handshake timed out after 10 seconds"))), 1e4);
@@ -2311,7 +2359,7 @@ async function probe(spec, expectedFingerprint) {
       clearTimeout(timeout);
       client.end();
       if (expectedFingerprint === void 0 && seenFingerprint) {
-        resolve2({ kind: "unverified", fingerprint: seenFingerprint });
+        resolve3({ kind: "unverified", fingerprint: seenFingerprint });
       } else if (expectedFingerprint !== void 0 && seenFingerprint && seenFingerprint !== expectedFingerprint) {
         reject(sshError("host-key", new Error("host key changed")));
       } else {
@@ -2325,7 +2373,7 @@ async function probe(spec, expectedFingerprint) {
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
-      resolve2({ kind: "ready", client });
+      resolve3({ kind: "ready", client });
     });
     client.once("error", finishError);
     try {
@@ -2369,7 +2417,7 @@ async function openTunnel(spec) {
   });
   let serverListening = false;
   try {
-    await new Promise((resolve2, reject) => {
+    await new Promise((resolve3, reject) => {
       const timeout = setTimeout(() => reject(sshError("forward", new Error("local listener timed out"))), 1e4);
       server.once("error", (error) => {
         clearTimeout(timeout);
@@ -2378,7 +2426,7 @@ async function openTunnel(spec) {
       server.listen({ host: "127.0.0.1", port: 0 }, () => {
         clearTimeout(timeout);
         serverListening = true;
-        resolve2();
+        resolve3();
       });
     });
     const first = await probe(spec);
@@ -2406,17 +2454,24 @@ async function openTunnel(spec) {
         activeClient = void 0;
         if (client) client.end();
         if (serverListening) {
-          await new Promise((resolve2) => server.close(() => resolve2()));
+          await new Promise((resolve3) => server.close(() => resolve3()));
           serverListening = false;
         }
       }
     };
   } catch (error) {
     if (activeClient) activeClient.end();
-    if (serverListening) await new Promise((resolve2) => server.close(() => resolve2()));
+    if (serverListening) await new Promise((resolve3) => server.close(() => resolve3()));
     if (error?.code === "action_failed") throw error;
     throw sshError("connect", error);
   }
+}
+
+// src/worker/drivers/sqlite/path.ts
+import { isAbsolute as isAbsolute2, resolve as resolve2 } from "node:path";
+function resolveSqliteFile(file, workspaceRoot) {
+  if (file === ":memory:") return file;
+  return resolve2(isAbsolute2(file) ? file : resolve2(workspaceRoot, file));
 }
 
 // src/worker/sessions.ts
@@ -2469,9 +2524,46 @@ var SessionManager = class {
     await this.changedConfig(conn.id, stable({ shared: conn, local }));
   }
   async makeTarget(conn, purpose, holdTunnel) {
-    if (!conn || typeof conn.id !== "string" || !conn.id || typeof conn.host !== "string" || !Number.isInteger(conn.port)) {
+    if (!conn || typeof conn.id !== "string" || !conn.id) {
       throw appError("invalid", "Connection settings are incomplete");
     }
+    if (conn.driver === "sqlite") {
+      if (typeof conn.file !== "string" || !conn.file.trim()) throw appError("invalid", "SQLite database file is required");
+      let workspaceRoot;
+      if (conn.file !== ":memory:" && !isAbsolute3(conn.file)) {
+        const context = this.orca.host.has("workspace.readContext") ? await this.orca.host.call("workspace.readContext", {}) : null;
+        const workspaceId = context?.workspaceId;
+        if (!workspaceId || !this.orca.host.has("workspace.list")) {
+          throw appError("invalid", "A relative SQLite path needs an open Orca workspace");
+        }
+        const { workspaces } = await this.orca.host.call("workspace.list", {});
+        workspaceRoot = workspaces.find((workspace) => workspace.id === workspaceId)?.path;
+        if (!workspaceRoot) throw appError("invalid", "Could not find the current Orca workspace root for the SQLite file");
+      }
+      return {
+        target: {
+          // SQLite is local and does not use network address fields.
+          host: "",
+          port: 0,
+          originalHost: "",
+          filePath: conn.file === ":memory:" ? `file:orca-db-explorer-${encodeURIComponent(conn.id)}?mode=memory&cache=shared` : resolveSqliteFile(conn.file, workspaceRoot ?? process.cwd()),
+          tls: { mode: "disable" },
+          readOnly: Boolean(conn.readOnly),
+          connectTimeoutMs: 1e4,
+          ...purpose === "meta" ? { statementTimeoutMs: 3e4 } : {},
+          purpose
+        },
+        releaseTunnel: async () => {
+        },
+        hasPassword: false,
+        hasUser: true
+      };
+    }
+    if (typeof conn.host !== "string" || !conn.host || typeof conn.port !== "number" || !Number.isInteger(conn.port)) {
+      throw appError("invalid", "Connection settings are incomplete");
+    }
+    const configuredHost = conn.host;
+    const configuredPort = conn.port;
     const local = await this.credentials.getLocal(conn.id);
     await this.changedConfig(conn.id, stable({ shared: conn, local }));
     const [password, sshPassword, sshPassphrase] = await Promise.all([
@@ -2488,8 +2580,8 @@ var SessionManager = class {
         throw appError("tls", `Could not read CA file ${caFile}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    let host = conn.host;
-    let port = conn.port;
+    let host = configuredHost;
+    let port = configuredPort;
     let releaseTunnel = async () => {
     };
     if (conn.ssh) {
@@ -2511,7 +2603,7 @@ var SessionManager = class {
       target: {
         host,
         port,
-        originalHost: conn.host,
+        originalHost: configuredHost,
         ...conn.database !== void 0 ? { database: conn.database } : {},
         ...conn.connectString !== void 0 ? { connectString: conn.connectString } : {},
         ...conn.oracle?.sid !== void 0 ? { oracleSid: conn.oracle.sid } : {},
@@ -2670,7 +2762,7 @@ var SessionManager = class {
           throw error;
         }
       }
-      await new Promise((resolve2) => currentPool.waiters.push(resolve2));
+      await new Promise((resolve3) => currentPool.waiters.push(resolve3));
     }
   }
   async withMeta(conn, fn) {

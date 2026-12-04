@@ -542,6 +542,10 @@ function quotedEnd(sql2, start, backslash) {
   }
   return sql2.length;
 }
+function bracketedEnd(sql2, start) {
+  const end = sql2.indexOf("]", start + 1);
+  return end < 0 ? sql2.length : end + 1;
+}
 function lineEnd(sql2, start) {
   let i4 = start;
   while (i4 < sql2.length && sql2[i4] !== "\r" && sql2[i4] !== "\n") i4++;
@@ -573,18 +577,20 @@ function scanToken(sql2, start, dialect2, delimiter) {
   const char = sql2[start];
   const mysql = dialect2 === "mysql";
   const pg = dialect2 === "postgres";
+  const sqlite = dialect2 === "sqlite";
   if (isSpace(char)) {
     let end = start + 1;
     while (isSpace(sql2[end])) end++;
     return { kind: "space", end };
   }
-  if (char === "-" && sql2[start + 1] === "-" && (!mysql || start + 2 === sql2.length || isSpace(sql2[start + 2])) || mysql && char === "#") {
+  if (char === "-" && sql2[start + 1] === "-" && (!mysql || sqlite || start + 2 === sql2.length || isSpace(sql2[start + 2])) || mysql && char === "#") {
     return { kind: "comment", end: lineEnd(sql2, start) };
   }
   if (char === "/" && sql2[start + 1] === "*") {
     return { kind: "comment", end: blockCommentEnd(sql2, start, pg) };
   }
-  if (char === "'" || char === '"' || mysql && char === "`") {
+  if (sqlite && char === "[") return { kind: "quoted", end: bracketedEnd(sql2, start) };
+  if (char === "'" || char === '"' || (mysql || sqlite) && char === "`") {
     return { kind: "quoted", end: quotedEnd(sql2, start, mysql && char !== "`") };
   }
   if (pg && (char === "e" || char === "E") && sql2[start + 1] === "'") {
@@ -812,6 +818,36 @@ function classifyTokens(tokens2, dialect2) {
   if (first === void 0) return "unknown";
   if (first === "WITH") {
     return tokens2.some((token) => dml.has(token)) ? "write" : "read";
+  }
+  if (first === "PRAGMA" && dialect2 === "sqlite") {
+    if (tokens2.includes("=")) return "write";
+    const pragma = tokens2[1];
+    const readWithoutArgument = /* @__PURE__ */ new Set([
+      "DATABASE_LIST",
+      "COMPILE_OPTIONS",
+      "PAGE_COUNT",
+      "PAGE_SIZE",
+      "FREELIST_COUNT",
+      "ENCODING",
+      "FOREIGN_KEYS",
+      "QUERY_ONLY",
+      "USER_VERSION",
+      "SCHEMA_VERSION",
+      "APPLICATION_ID",
+      "JOURNAL_MODE"
+    ]);
+    const readWithArgument = /* @__PURE__ */ new Set([
+      "TABLE_INFO",
+      "TABLE_XINFO",
+      "INDEX_LIST",
+      "INDEX_INFO",
+      "INDEX_XINFO",
+      "FOREIGN_KEY_LIST",
+      "INTEGRITY_CHECK",
+      "QUICK_CHECK"
+    ]);
+    if (tokens2[2] === "(") return readWithArgument.has(pragma ?? "") ? "read" : "unknown";
+    return readWithoutArgument.has(pragma ?? "") ? "read" : "unknown";
   }
   if (first === "RESET") return dialect2 === "mysql" ? "write" : "session";
   if (first === "EXPLAIN") {
@@ -23631,7 +23667,7 @@ function SqlEditor(props) {
   return null;
 }
 function languageExtension(dialect2, schema, completion) {
-  const cmDialect = dialect2 === "mysql" ? MySQL : dialect2 === "oracle" ? PLSQL : PostgreSQL;
+  const cmDialect = dialect2 === "mysql" ? MySQL : dialect2 === "oracle" ? PLSQL : dialect2 === "sqlite" ? SQLite : PostgreSQL;
   return sql({
     dialect: cmDialect,
     schema: completion,
@@ -24013,7 +24049,7 @@ function selectionStorageKey(workspaceName, connections) {
   return `panel:selected:${workspaceName}:${(hash >>> 0).toString(16).padStart(8, "0")}`;
 }
 function driverName(driver) {
-  return driver === "postgres" ? "PostgreSQL" : driver === "mysql" ? "MySQL" : "Oracle";
+  return driver === "postgres" ? "PostgreSQL" : driver === "mysql" ? "MySQL" : driver === "oracle" ? "Oracle" : "SQLite";
 }
 function PanelApp() {
   const [workspace, setWorkspace] = d2(null);
