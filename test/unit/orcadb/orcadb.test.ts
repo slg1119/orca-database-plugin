@@ -86,7 +86,7 @@ const invalid: [string, RegExp][] = [
   ...([
     ['id', 4, /connections\[2\]\.id.*string/],
     ['name', null, /connections\[2\]\.name.*string/],
-    ['driver', 'sqlite', /connections\[2\]\.driver.*postgres.*mysql.*oracle/],
+    ['driver', 'sqlite', /connections\[2\]\.driver.*postgres.*mysql.*oracle.*sqlserver.*clickhouse/],
     ['driver', 1, /connections\[2\]\.driver/],
     ['host', false, /connections\[2\]\.host.*string/],
     ['port', '5432', /connections\[2\]\.port must be an integer/],

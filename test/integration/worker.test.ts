@@ -15,12 +15,16 @@ const pluginRoot = fileURLToPath(new URL('../..', import.meta.url))
 const driverSource: Record<DriverId, string> = {
   postgres: 'src/worker/drivers/pg.ts',
   mysql: 'src/worker/drivers/mysql.ts',
-  oracle: 'src/worker/drivers/oracle.ts'
+  oracle: 'src/worker/drivers/oracle.ts',
+  sqlserver: 'src/worker/drivers/sqlserver.ts',
+  clickhouse: 'src/worker/drivers/clickhouse.ts'
 }
 const databases: Record<DriverId, { user: string; password: string; host: string; port: number; database: string; sql: string }> = {
   postgres: { user: 'dbx', password: 'dbx', host: '127.0.0.1', port: 55432, database: 'dbx', sql: 'SELECT 1 AS value' },
   mysql: { user: 'dbx', password: 'dbx', host: '127.0.0.1', port: 53306, database: 'dbx', sql: 'SELECT 1 AS value' },
-  oracle: { user: 'dbx', password: 'dbx', host: '127.0.0.1', port: 51521, database: 'FREEPDB1', sql: 'SELECT 1 AS value FROM dual' }
+  oracle: { user: 'dbx', password: 'dbx', host: '127.0.0.1', port: 51521, database: 'FREEPDB1', sql: 'SELECT 1 AS value FROM dual' },
+  sqlserver: { user: 'sa', password: 'dbxStrong!Pass123', host: '127.0.0.1', port: 51433, database: 'master', sql: 'SELECT 1 AS value' },
+  clickhouse: { user: 'dbx', password: 'dbx', host: '127.0.0.1', port: 58123, database: 'dbx', sql: 'SELECT 1 AS value' }
 }
 
 let builtWorker: Promise<WorkerModule> | undefined
@@ -42,7 +46,7 @@ async function waitForJob(mounted: Awaited<ReturnType<typeof mountWorker>>, jobI
   throw new Error(`Timed out waiting for query job ${jobId}`)
 }
 
-for (const driver of ['postgres', 'mysql', 'oracle'] as const) {
+for (const driver of ['postgres', 'mysql', 'oracle', 'sqlserver', 'clickhouse'] as const) {
   const available = process.env.DB_IT === '1' && existsSync(`${pluginRoot}/${driverSource[driver]}`)
   test(`real ${driver} handlers connect, introspect and execute`, { skip: !available }, async () => {
     const worker = await loadBuiltWorker()
