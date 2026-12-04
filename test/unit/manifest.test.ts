@@ -4,7 +4,7 @@ import { test } from 'node:test'
 
 const manifestPath = new URL('../../orca-plugin.json', import.meta.url)
 
-test('manifest contributes the open-last button, command, shortcut, and workspace capabilities', async () => {
+test('manifest contributes the open-last button, command, shortcut, workspace event, and capabilities', async () => {
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
   assert.deepEqual(manifest.contributes.statusBarItems, [{
     id: 'open-last',
@@ -23,6 +23,7 @@ test('manifest contributes the open-last button, command, shortcut, and workspac
     key: 'Mod+Shift+D',
     when: 'global'
   }])
+  assert.ok(manifest.contributes.events.some((event: { on: string }) => event.on === 'workspace.changed'))
   const capabilities = manifest.capabilities.map((capability: { kind: string }) => capability.kind)
   assert.ok(capabilities.includes('workspace:read'))
   assert.ok(capabilities.includes('workspace:write'))

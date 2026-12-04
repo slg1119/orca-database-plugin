@@ -150,6 +150,11 @@ test('workspace.noteOpened saves the matching file and updates the status bar to
     assert.equal(saved.workspaceId, 'local-1')
     assert.equal(saved.path, file)
     assert.equal(saved.name, 'database.orcadb')
+    const perWorkspace = mounted.host.data().storage.lastWorkspaceByWorkspace as Record<string, { path: string; name: string; at: number }>
+    assert.deepEqual({ path: perWorkspace['local-1']?.path, name: perWorkspace['local-1']?.name }, {
+      path: file,
+      name: 'database.orcadb'
+    })
     assert.deepEqual(mounted.host.callsOf('statusBar.update'), [{ id: 'open-last', tooltip: 'Open database.orcadb' }])
   } finally {
     await mounted.deactivate()
@@ -177,60 +182,88 @@ test('workspace.noteOpened reuses the current match for an identical fingerprint
     const second = mounted.host.data().storage.lastWorkspace as { at: number }
     assert.equal(mounted.host.callsOf('workspace.list').length, 1)
     assert.ok(second.at > first.at)
-    assert.equal(mounted.host.callsOf('statusBar.update').length, 2)
+    assert.deepEqual(mounted.host.callsOf('statusBar.update').at(-1), {
+      id: 'open-last',
+      tooltip: 'Open database.orcadb'
+    })
   } finally {
     await mounted.deactivate()
     await rm(root, { recursive: true, force: true })
   }
 })
 
-test('open-last opens a recorded workspace after the host rejects its absolute path', async () => {
+test('open-last opens the focused workspace record without changing workspaces', async () => {
   const root = await temporaryDirectory()
   const file = join(root, 'recent.orcadb')
   await writeFile(file, document)
   const mounted = await mountWorker(worker, {
     host: mockHost({
-      storage: { lastWorkspace: { workspaceId: 'local-1', path: file, name: basename(file), at: 123 } },
+      storage: {
+        lastWorkspace: { workspaceId: 'source', path: file, name: basename(file), at: 123 },
+        lastWorkspaceByWorkspace: { focused: { path: file, name: basename(file), at: 123 } }
+      },
       results: {
-        'workspace.list': { workspaces: [{ id: 'local-1', kind: 'folder', name: 'Project', branch: null, path: root, hostId: 'local' }], truncated: false },
-        'workspace.open': { opened: true },
+        'workspace.readContext': { workspaceId: 'focused', branch: '', displayName: 'Focused', terminals: [] },
+        'workspace.list': { workspaces: [{ id: 'focused', kind: 'folder', name: 'Focused', branch: null, path: root, hostId: 'local' }], truncated: false },
         'editor.open': { opened: true }
       }
     })
   })
   try {
     await mounted.command('open-last')
-    assert.deepEqual(mounted.host.calls
-      .filter(call => call.method === 'workspace.open' || call.method === 'editor.open')
-      .map(call => ({ method: call.method, params: call.params })), [
-      { method: 'workspace.open', params: { workspaceId: 'local-1' } },
-      { method: 'editor.open', params: { workspaceId: 'local-1', path: file } },
-      { method: 'editor.open', params: { workspaceId: 'local-1', path: 'recent.orcadb' } }
-    ])
-    assert.deepEqual(mounted.host.callsOf('editor.open'), [
-      { workspaceId: 'local-1', path: file },
-      { workspaceId: 'local-1', path: 'recent.orcadb' }
-    ])
-    assert.ok(mounted.host.refusals.some(refusal => refusal.method === 'editor.open' && refusal.code === 'invalid_params'))
+    assert.deepEqual(mounted.host.callsOf('editor.open'), [{ workspaceId: 'focused', path: 'recent.orcadb' }])
+    assert.deepEqual(mounted.host.callsOf('workspace.open'), [])
   } finally {
     await mounted.deactivate()
     await rm(root, { recursive: true, force: true })
   }
 })
 
-test('open-last retries with a workspace-relative path when the host rejects an absolute path', async () => {
+test('open-last migrates an old global record into the per-workspace map', async () => {
   const root = await temporaryDirectory()
-  const file = join(root, 'nested', 'recent.orcadb')
-  await mkdir(join(root, 'nested'))
+  const file = join(root, 'recent.orcadb')
   await writeFile(file, document)
   const mounted = await mountWorker(worker, {
     host: mockHost({
-      storage: { lastWorkspace: { workspaceId: 'local-1', path: file, name: basename(file), at: 123 } },
+      storage: { lastWorkspace: { workspaceId: 'source', path: file, name: basename(file), at: 123 } },
       results: {
-        'workspace.list': { workspaces: [{ id: 'local-1', kind: 'folder', name: 'Project', branch: null, path: root, hostId: 'local' }], truncated: false },
+        'workspace.readContext': { workspaceId: 'source', branch: '', displayName: 'Source', terminals: [] },
+        'workspace.list': { workspaces: [{ id: 'source', kind: 'folder', name: 'Source', branch: null, path: root, hostId: 'local' }], truncated: false },
+        'editor.open': { opened: true }
+      }
+    })
+  })
+  try {
+    await mounted.command('open-last')
+    const records = mounted.host.data().storage.lastWorkspaceByWorkspace as Record<string, { path: string; name: string; at: number }>
+    assert.deepEqual(records.source, { path: file, name: 'recent.orcadb', at: 123 })
+    assert.deepEqual(mounted.host.callsOf('editor.open'), [{ workspaceId: 'source', path: 'recent.orcadb' }])
+    assert.deepEqual(mounted.host.callsOf('workspace.open'), [])
+  } finally {
+    await mounted.deactivate()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('open-last tries the focused workspace first and switches only after refusal', async () => {
+  const root = await temporaryDirectory()
+  const file = join(root, 'recent.orcadb')
+  await writeFile(file, document)
+  const mounted = await mountWorker(worker, {
+    host: mockHost({
+      storage: {
+        lastWorkspace: { workspaceId: 'source', path: file, name: basename(file), at: 123 },
+        lastWorkspaceByWorkspace: { other: { path: file, name: basename(file), at: 100 } }
+      },
+      results: {
+        'workspace.readContext': { workspaceId: 'focused', branch: '', displayName: 'Focused', terminals: [] },
+        'workspace.list': { workspaces: [
+          { id: 'focused', kind: 'folder', name: 'Focused', branch: null, path: root, hostId: 'local' },
+          { id: 'source', kind: 'folder', name: 'Source', branch: null, path: root, hostId: 'local' }
+        ], truncated: false },
         'workspace.open': { opened: true },
         'editor.open': (params: unknown) => {
-          if ((params as { path: string }).path.startsWith(root)) throw hostError('invalid_params')
+          if ((params as { workspaceId: string }).workspaceId === 'focused') throw hostError('unavailable')
           return { opened: true }
         }
       }
@@ -239,8 +272,46 @@ test('open-last retries with a workspace-relative path when the host rejects an 
   try {
     await mounted.command('open-last')
     assert.deepEqual(mounted.host.callsOf('editor.open'), [
-      { workspaceId: 'local-1', path: file },
-      { workspaceId: 'local-1', path: join('nested', 'recent.orcadb') }
+      { workspaceId: 'focused', path: file },
+      { workspaceId: 'source', path: file },
+      { workspaceId: 'source', path: 'recent.orcadb' }
+    ])
+    assert.deepEqual(mounted.host.callsOf('workspace.open'), [{ workspaceId: 'source' }])
+    const calls = mounted.host.calls.map(call => call.method)
+    assert.ok(calls.indexOf('editor.open') < calls.indexOf('workspace.open'))
+  } finally {
+    await mounted.deactivate()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('open-last retries with a workspace-relative path in the source workspace', async () => {
+  const root = await temporaryDirectory()
+  const file = join(root, 'nested', 'recent.orcadb')
+  await mkdir(join(root, 'nested'))
+  await writeFile(file, document)
+  const mounted = await mountWorker(worker, {
+    host: mockHost({
+      storage: { lastWorkspace: { workspaceId: 'source', path: file, name: basename(file), at: 123 } },
+      results: {
+        'workspace.readContext': { workspaceId: 'focused', branch: '', displayName: 'Focused', terminals: [] },
+        'workspace.list': { workspaces: [{ id: 'source', kind: 'folder', name: 'Project', branch: null, path: root, hostId: 'local' }], truncated: false },
+        'workspace.open': { opened: true },
+        'editor.open': (params: unknown) => {
+          const { workspaceId, path } = params as { workspaceId: string; path: string }
+          if (workspaceId === 'focused') throw hostError('unavailable')
+          if (path.startsWith(root)) throw hostError('invalid_params')
+          return { opened: true }
+        }
+      }
+    })
+  })
+  try {
+    await mounted.command('open-last')
+    assert.deepEqual(mounted.host.callsOf('editor.open'), [
+      { workspaceId: 'focused', path: file },
+      { workspaceId: 'source', path: file },
+      { workspaceId: 'source', path: join('nested', 'recent.orcadb') }
     ])
   } finally {
     await mounted.deactivate()
@@ -248,17 +319,21 @@ test('open-last retries with a workspace-relative path when the host rejects an 
   }
 })
 
-test('open-last propagates workspace.open failures without opening the file', async () => {
+test('open-last propagates source workspace.open failures after the focused attempt is refused', async () => {
   const root = await temporaryDirectory()
   const file = join(root, 'recent.orcadb')
   await writeFile(file, document)
   const mounted = await mountWorker(worker, {
     host: mockHost({
-      storage: { lastWorkspace: { workspaceId: 'local-1', path: file, name: basename(file), at: 123 } },
+      storage: { lastWorkspace: { workspaceId: 'source', path: file, name: basename(file), at: 123 } },
       results: {
-        'workspace.list': { workspaces: [{ id: 'local-1', kind: 'folder', name: 'Project', branch: null, path: root, hostId: 'local' }], truncated: false },
+        'workspace.readContext': { workspaceId: 'focused', branch: '', displayName: 'Focused', terminals: [] },
+        'workspace.list': { workspaces: [{ id: 'source', kind: 'folder', name: 'Project', branch: null, path: root, hostId: 'local' }], truncated: false },
         'workspace.open': () => { throw hostError('unavailable', 'workspace could not be shown') },
-        'editor.open': { opened: true }
+        'editor.open': (params: unknown) => {
+          if ((params as { workspaceId: string }).workspaceId === 'focused') throw hostError('invalid_params')
+          return { opened: true }
+        }
       }
     })
   })
@@ -266,8 +341,8 @@ test('open-last propagates workspace.open failures without opening the file', as
     await assert.rejects(mounted.command('open-last'), error =>
       (error as { code?: string }).code === 'unavailable'
     )
-    assert.deepEqual(mounted.host.callsOf('workspace.open'), [{ workspaceId: 'local-1' }])
-    assert.deepEqual(mounted.host.callsOf('editor.open'), [])
+    assert.deepEqual(mounted.host.callsOf('workspace.open'), [{ workspaceId: 'source' }])
+    assert.deepEqual(mounted.host.callsOf('editor.open'), [{ workspaceId: 'focused', path: file }])
   } finally {
     await mounted.deactivate()
     await rm(root, { recursive: true, force: true })
@@ -278,16 +353,81 @@ test('open-last clears a missing file record and shows the creation notification
   const root = await temporaryDirectory()
   const mounted = await mountWorker(worker, {
     host: mockHost({
-      storage: { lastWorkspace: { workspaceId: 'local-1', path: join(root, 'gone.orcadb'), name: 'gone.orcadb', at: 123 } },
-      results: { 'workspace.list': { workspaces: [{ id: 'local-1', kind: 'folder', name: 'Project', branch: null, path: root, hostId: 'local' }], truncated: false } }
+      storage: {
+        lastWorkspace: { workspaceId: 'local-1', path: join(root, 'gone.orcadb'), name: 'gone.orcadb', at: 123 },
+        lastWorkspaceByWorkspace: {
+          'local-1': { path: join(root, 'gone.orcadb'), name: 'gone.orcadb', at: 123 }
+        }
+      },
+      results: { 'workspace.readContext': { workspaceId: 'local-1', branch: '', displayName: 'Project', terminals: [] } }
     })
   })
   try {
     await mounted.command('open-last')
     assert.equal(mounted.host.data().storage.lastWorkspace, undefined)
+    assert.deepEqual(mounted.host.data().storage.lastWorkspaceByWorkspace, {})
     assert.ok(mounted.host.callsOf('notifications.show').some(params =>
       (params as { body?: string }).body === 'No database workspace yet. Create one from the + menu: New database workspace.'
     ))
+  } finally {
+    await mounted.deactivate()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('workspace history keeps the 50 newest workspace records', async () => {
+  const root = await temporaryDirectory()
+  const file = join(root, 'database.orcadb')
+  await writeFile(file, document)
+  const lastWorkspaceByWorkspace = Object.fromEntries(Array.from({ length: 50 }, (_, index) => [
+    `workspace-${index}`,
+    { path: file, name: basename(file), at: index + 1 }
+  ]))
+  const mounted = await mountWorker(worker, {
+    host: mockHost({
+      storage: { lastWorkspaceByWorkspace },
+      results: {
+        'workspace.list': { workspaces: [{ id: 'source', kind: 'folder', name: 'Project', branch: null, path: root, hostId: 'local' }], truncated: false },
+        'statusBar.update': null
+      }
+    })
+  })
+  try {
+    await mounted.request('workspace.noteOpened', { workspaceId: 'new-workspace', ...fingerprint })
+    const records = mounted.host.data().storage.lastWorkspaceByWorkspace as Record<string, unknown>
+    assert.equal(Object.keys(records).length, 50)
+    assert.equal(records['workspace-0'], undefined)
+    assert.ok(records['new-workspace'])
+  } finally {
+    await mounted.deactivate()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('workspace.changed updates the tooltip for the newly focused workspace', async () => {
+  const root = await temporaryDirectory()
+  const file = join(root, 'database.orcadb')
+  await writeFile(file, document)
+  const mounted = await mountWorker(worker, {
+    host: mockHost({
+      storage: {
+        lastWorkspace: { workspaceId: 'source', path: file, name: basename(file), at: 123 },
+        lastWorkspaceByWorkspace: { other: { path: file, name: basename(file), at: 100 } }
+      },
+      results: {
+        'workspace.list': { workspaces: [{ id: 'source', kind: 'folder', name: 'Source project', branch: null, path: root, hostId: 'local' }], truncated: false },
+        'statusBar.update': null
+      }
+    })
+  })
+  try {
+    await mounted.emit('workspace.changed', {
+      context: { workspaceId: 'focused', branch: '', displayName: 'Focused project', terminals: [] }
+    })
+    assert.deepEqual(mounted.host.callsOf('statusBar.update').at(-1), {
+      id: 'open-last',
+      tooltip: 'Open database.orcadb (from Source project)'
+    })
   } finally {
     await mounted.deactivate()
     await rm(root, { recursive: true, force: true })
