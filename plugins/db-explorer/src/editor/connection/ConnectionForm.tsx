@@ -65,11 +65,6 @@ export function ConnectionForm(props: { tab: Extract<TabState, { kind: 'connecti
       await services.request('conn.setSessionPassword', { connId: conn.id, password, save: false })
       delete secrets.password
     }
-    const unavailableSecretDraft = protection === 'unavailable' && (sshPassword || keyPassphrase)
-    if (protection === 'unavailable') {
-      delete secrets.sshPassword
-      delete secrets.sshPassphrase
-    }
     await services.request('conn.saveLocal', { connId: conn.id, local, secrets })
     setHasPassword(password ? protection === 'os-keyring' : clearPassword ? false : hasPassword)
     setHasSshPassword(sshPassword ? protection === 'os-keyring' : clearSshPassword ? false : hasSshPassword)
@@ -80,7 +75,6 @@ export function ConnectionForm(props: { tab: Extract<TabState, { kind: 'connecti
     setKeyPassphrase('')
     setClearSshPassword(false)
     setClearSshPassphrase(false)
-    if (unavailableSecretDraft) services.notify('SSH password and key passphrase were not saved because keychain protection is unavailable.', 'error')
   }
 
   async function testConnection() {
