@@ -17,6 +17,7 @@ import {
   selectedRows,
   selectionToTsvFromMap,
   aggregateSelectionFromMap,
+  missingVisiblePages,
   selectCell,
   selectRow
 } from './gridLogic.ts'
@@ -182,15 +183,10 @@ export function Grid(props: Props): JSX.Element {
   const endRow = Math.min(rowCount, startRow + visibleCount)
 
   useEffect(() => {
-    if (rowCount === 0) return
-    const firstPage = Math.floor(startRow / LIMITS.pageRows)
-    const lastPage = Math.floor(Math.max(startRow, endRow - 1) / LIMITS.pageRows)
-    for (let page = firstPage; page <= lastPage; page++) void requestPage(page)
-    if (pageState.hasMore && rowCount > 0 && endRow >= rowCount - overscan) {
-      const nextPage = Math.floor(Math.max(0, rowCount - 1) / LIMITS.pageRows) + 1
-      void requestPage(nextPage)
+    for (const page of missingVisiblePages(cache, startRow, endRow, rowCount, pageState.hasMore, overscan)) {
+      void requestPage(page)
     }
-  }, [endRow, loadedRevision, pageState.hasMore, requestPage, rowCount, startRow])
+  }, [cache, endRow, loadedRevision, pageState.hasMore, requestPage, rowCount, startRow])
 
   useEffect(() => {
     if (!widths.length && rows.size) {
