@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'preact/hooks'
 import type { JSX, TargetedEvent } from 'preact'
-import type { Cell, Column, FilterSpec, SortSpec } from '../../shared/model.ts'
+import type { Column, FilterSpec, SortSpec } from '../../shared/model.ts'
 import type { ExportFormat } from '../../shared/protocol.ts'
 import type { EditorServices, RequestInput } from '../services.ts'
 import { runExport } from '../export/runExport.ts'
@@ -27,23 +27,18 @@ export function ResultGrid(props: {
   const source: GridSource = useMemo(() => ({
     columns: props.columns,
     async load(offset, limit): Promise<GridPage> {
-      const rows: Cell[][] = []
-      let total = 0
-      let hasMore = true
-      while (rows.length < limit && hasMore) {
-        const page = await props.services.request('result.page', {
-          resultId: props.resultId,
-          offset: offset + rows.length,
-          limit: limit - rows.length,
-          sort: sort as SortSpec,
-          filter: protocolFilter
-        })
-        rows.push(...page.rows)
-        total = page.filteredRows
-        hasMore = offset + rows.length < total
-        if (!page.rows.length) break
+      const page = await props.services.request('result.page', {
+        resultId: props.resultId,
+        offset,
+        limit,
+        sort: sort as SortSpec,
+        filter: protocolFilter
+      })
+      return {
+        rows: page.rows,
+        total: page.filteredRows,
+        hasMore: offset + page.rows.length < page.filteredRows
       }
-      return { rows, total, hasMore }
     },
     async cell(row, col) {
       return props.services.request('result.cell', {
