@@ -10,7 +10,7 @@ import { handleConsoleSplitKeydown } from './keyboard.ts'
 import { bindConsoleFlushTriggers, createConsolePersistence, restoreConsole, runAfterConsolePersistence, type ConsoleRecord, type ConsoleStorage } from './persistence.ts'
 import { SqlEditor } from './SqlEditor.tsx'
 import { formatRowCount } from '../row-count.ts'
-import { activeConsoleTools, activeCursor, activeResultStatus, historyInsertRequest } from '../shell/state.ts'
+import { activeConsoleTools, activeCursor, activeResultStatus, historyInsertRequest, mergeConnectionHistory } from '../shell/state.ts'
 import {
   appendHistory,
   mapErrorPosition,
@@ -117,9 +117,9 @@ export function ConsoleTab(props: {
   const pendingHistoryInsert = historyInsertRequest.value
 
   const saveHistory = (entries: QueryHistoryEntry[]) => {
-    setHistoryEntries(entries)
-    window.dispatchEvent(new Event('dbx:history-updated'))
-    void orca.storage.set(`history:${conn.id}`, entries).catch((error: unknown) => {
+    const merged = mergeConnectionHistory(conn.id, entries)
+    setHistoryEntries(merged)
+    void orca.storage.set(`history:${conn.id}`, merged).catch((error: unknown) => {
       services.notify(`Could not save query history: ${parseAppError(error).message}`, 'error')
     })
   }
@@ -369,11 +369,12 @@ export function ConsoleTab(props: {
           orca.storage.get(`history:${conn.id}`).catch(() => null),
         ])
         if (disposed) return
-        setHistoryEntries(Array.isArray(storedHistory) ? storedHistory.filter((entry): entry is QueryHistoryEntry =>
+        const loadedHistory = Array.isArray(storedHistory) ? storedHistory.filter((entry): entry is QueryHistoryEntry =>
           typeof entry === 'object' && entry !== null && typeof (entry as QueryHistoryEntry).sql === 'string' &&
           typeof (entry as QueryHistoryEntry).at === 'string' && typeof (entry as QueryHistoryEntry).elapsedMs === 'number' &&
           typeof (entry as QueryHistoryEntry).ok === 'boolean',
-        ).slice(0, LIMITS.historyEntries) : [])
+        ).slice(0, LIMITS.historyEntries) : []
+        setHistoryEntries(mergeConnectionHistory(conn.id, loadedHistory))
         if (saved) {
           persistence.observe(saved)
           setSqlText(saved.sql)
@@ -513,11 +514,11 @@ export function ConsoleTab(props: {
         onPointerDown={event => {
           const root = consoleRoot.current
           const toolbar = root?.querySelector<HTMLElement>('.dbx-console-toolbar')
-          if (!root || !toolbar) return
-          const bounds = toolbar.getBoundingClientRect()
+          const editorArea = root?.querySelector<HTMLElement>('.dbx-editor-area')
+          if (!root || !toolbar || !editorArea) return
           const height = root.clientHeight - toolbar.offsetHeight - 8
           if (height < 160) return
-          splitDrag.current = { pointerId: event.pointerId, top: bounds.bottom, height }
+          splitDrag.current = { pointerId: event.pointerId, top: editorArea.getBoundingClientRect().top, height }
           event.currentTarget.setPointerCapture(event.pointerId)
         }}
         onPointerMove={event => {
