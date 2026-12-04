@@ -6,6 +6,13 @@
   "version": "1.0.0",
   "execution": "trusted-worker",
   "description": "Browse and query PostgreSQL, MySQL and Oracle databases in an Orca tab: schema tree, SQL consoles, result grid, TLS and SSH tunnels.",
+  "author": {
+    "name": "slg1119",
+    "url": "https://github.com/slg1119"
+  },
+  "repository": "https://github.com/slg1119/orca-database-plugin",
+  "homepage": "https://github.com/slg1119/orca-database-plugin",
+  "icon": "assets/icon.png",
   "license": "MIT",
   "engines": {
     "orca": ">=1.4.248"
@@ -17,11 +24,14 @@
       {
         "id": "orcadb",
         "title": "Database",
-        "extensions": [".orcadb"],
+        "extensions": [
+          ".orcadb"
+        ],
         "entry": "editor/index.html",
         "priority": "default",
         "contentKind": "text",
-        "frame": "isolated"
+        "frame": "isolated",
+        "icon": "assets/icon.png"
       }
     ],
     "newFiles": [
@@ -29,13 +39,20 @@
         "id": "workspace",
         "title": "New database workspace",
         "extension": ".orcadb",
-        "template": "templates/new.orcadb"
+        "template": "templates/new.orcadb",
+        "icon": "assets/icon.png"
       }
     ]
   },
   "capabilities": [
-    { "kind": "secrets:own" },
-    { "kind": "storage:own" },
-    { "kind": "notifications:show" }
+    {
+      "kind": "secrets:own"
+    },
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "notifications:show"
+    }
   ]
 }
