@@ -19,7 +19,12 @@ export function changeDriver(conn: ConnectionConfig, driver: DriverId): Connecti
   const changed: ConnectionConfig = { ...conn, driver, host: conn.host ?? 'localhost', port: conn.port ?? nextPort }
   delete changed.file
   if (previousPort !== undefined && conn.port === previousPort) changed.port = nextPort
-  if (driver === 'postgres' && !changed.database) changed.database = 'postgres'
+  const defaultDatabase: Partial<Record<DriverId, string>> = {
+    postgres: 'postgres', sqlserver: 'master', clickhouse: 'default'
+  }
+  const currentDefault = defaultDatabase[conn.driver]
+  if (currentDefault !== undefined && conn.database === currentDefault) changed.database = defaultDatabase[driver]
+  else if (!changed.database && defaultDatabase[driver] !== undefined) changed.database = defaultDatabase[driver]
   if (driver === 'oracle' && !changed.database) changed.database = undefined
   return changed
 }

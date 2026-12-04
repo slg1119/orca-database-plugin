@@ -163,3 +163,22 @@ test('splits a 1 MB, 20k-statement script within 1000 ms', () => {
   // This guards against quadratic behaviour, not micro-performance.
   assert.ok(elapsed < 1000, `split took ${elapsed.toFixed(1)} ms`)
 })
+
+test('SQL Server: GO on its own line separates batches case-insensitively', () => {
+  const source = 'SELECT 1\r\ngO\r\nSELECT 2\nGO\nSELECT 3'
+  const result = splitStatements(source, 'sqlserver')
+  assert.deepEqual(result.map(({ text }) => text), ['SELECT 1', 'SELECT 2', 'SELECT 3'])
+  for (const { text, start, end } of result) assert.equal(source.slice(start, end), text)
+})
+
+test('SQL Server: GO inside strings, comments, and bracket identifiers is not a batch separator', () => {
+  const source = "SELECT 'first\nGO\nlast';\n-- GO\nSELECT [line\nGO\nname];\nGO\nSELECT 2"
+  assert.deepEqual(splitStatements(source, 'sqlserver').map(({ text }) => text), [
+    "SELECT 'first\nGO\nlast'", '-- GO\nSELECT [line\nGO\nname]', 'SELECT 2'
+  ])
+})
+
+test('SQL Server: GO count suffix is left in the batch instead of silently ignored', () => {
+  const source = 'SELECT 1\nGO 3\nSELECT 2'
+  assert.deepEqual(splitStatements(source, 'sqlserver').map(({ text }) => text), ['SELECT 1\nGO 3\nSELECT 2'])
+})

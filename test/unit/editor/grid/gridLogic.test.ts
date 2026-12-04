@@ -285,11 +285,12 @@ test('aggregate display limits integer averages to two decimals without changing
   })
 })
 
-test('numeric column types cover PostgreSQL, MySQL and Oracle names', () => {
+test('numeric column types cover all driver type names', () => {
   for (const type of [
     'int2', 'int4', 'int8', 'smallint', 'integer', 'bigint', 'numeric(20,4)', 'decimal(12,2)',
     'float4', 'float8', 'real', 'double precision', 'money', 'TINYINT', 'MEDIUMINT', 'INT', 'BIGINT',
-    'DECIMAL', 'FLOAT', 'DOUBLE', 'NUMBER', 'NUMBER(10,2)', 'BINARY_FLOAT', 'BINARY_DOUBLE'
+    'DECIMAL', 'FLOAT', 'DOUBLE', 'NUMBER', 'NUMBER(10,2)', 'BINARY_FLOAT', 'BINARY_DOUBLE',
+    'SMALLMONEY', 'DECIMAL(20,5)', 'UInt64', 'Int128', 'Float64', 'Decimal32(4)', 'Nullable(UInt32)',
   ]) {
     assert.equal(isNumericColumnType(type), true, type)
   }

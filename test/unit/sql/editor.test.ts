@@ -56,6 +56,10 @@ const identifiers: [Dialect, string, string][] = [
   ['mysql', 'a`b', '`a``b`'],
   ['mysql', 'a"b', '`a"b`'],
   ['mysql', 'with spaces', '`with spaces`'],
+  ['sqlserver', 'a]b', '[a]]b]'],
+  ['sqlserver', 'schema.table', '[schema.table]'],
+  ['clickhouse', 'a`b', '`a``b`'],
+  ['clickhouse', 'with spaces', '`with spaces`'],
 ]
 
 for (const [dialect, name, expected] of identifiers) {

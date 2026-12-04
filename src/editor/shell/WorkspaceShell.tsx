@@ -53,7 +53,8 @@ function connectionClass(conn: ConnectionConfig | undefined): string {
 
 function driverLabel(conn: ConnectionConfig | undefined): string {
   if (!conn) return 'No connection'
-  return conn.driver === 'postgres' ? 'PostgreSQL' : conn.driver === 'mysql' ? 'MySQL' : conn.driver === 'oracle' ? 'Oracle' : 'SQLite'
+  return conn.driver === 'postgres' ? 'PostgreSQL' : conn.driver === 'mysql' ? 'MySQL'
+    : conn.driver === 'oracle' ? 'Oracle' : conn.driver === 'sqlite' ? 'SQLite' : conn.driver === 'sqlserver' ? 'SQL Server' : 'ClickHouse'
 }
 
 function activeTab(): TabState | undefined {

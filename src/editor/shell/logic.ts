@@ -173,7 +173,7 @@ export type StatusBarContent = {
   result: string | null
 }
 
-const driverLabels: Record<DriverId, string> = { postgres: 'PostgreSQL', mysql: 'MySQL', oracle: 'Oracle', sqlite: 'SQLite' }
+const driverLabels: Record<DriverId, string> = { postgres: 'PostgreSQL', mysql: 'MySQL', oracle: 'Oracle', sqlite: 'SQLite', sqlserver: 'SQL Server', clickhouse: 'ClickHouse' }
 
 export function statusBarContent(input: StatusBarInput): StatusBarContent {
   const connection = input.connectionName

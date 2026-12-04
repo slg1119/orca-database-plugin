@@ -1,11 +1,11 @@
 // Data shapes shared by the editor frame and the worker. Pure types: no DOM, no Node.
 // Spec: docs/superpowers/specs/2026-12-04-db-explorer-design.md §5, §6.1
 
-export type DriverId = 'postgres' | 'mysql' | 'oracle' | 'sqlite'
+export type DriverId = 'postgres' | 'mysql' | 'oracle' | 'sqlite' | 'sqlserver' | 'clickhouse'
 export type TlsMode = 'disable' | 'require' | 'verify-ca' | 'verify-full'
 export type ConnectionColor = 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'purple'
 
-export const DEFAULT_PORTS: Partial<Record<DriverId, number>> = { postgres: 5432, mysql: 3306, oracle: 1521 }
+export const DEFAULT_PORTS: Partial<Record<DriverId, number>> = { postgres: 5432, mysql: 3306, oracle: 1521, sqlserver: 1433, clickhouse: 8123 }
 
 /** One connection as stored in the shared `.orcadb` file. Never holds a user name or password. */
 export type ConnectionConfig = {

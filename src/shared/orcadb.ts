@@ -12,7 +12,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-const KNOWN_DRIVERS = new Set(['postgres', 'mysql', 'oracle', 'sqlite'])
+const KNOWN_DRIVERS = new Set(['postgres', 'mysql', 'oracle', 'sqlite', 'sqlserver', 'clickhouse'])
 /** Where connections for drivers this version does not know wait until the document is saved. */
 const UNSUPPORTED_KEY = '__unsupportedConnections'
 
