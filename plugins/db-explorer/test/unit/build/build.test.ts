@@ -187,6 +187,18 @@ test('editor styles map the measured Orca theme contract and keep colors in them
   }
 })
 
+test('SQL syntax highlighting uses light and dark contrast tokens', () => {
+  const styles = readFileSync(join(pluginRoot, 'src/editor/styles.css'), 'utf8')
+  const editor = readFileSync(join(pluginRoot, 'src/editor/console/SqlEditor.tsx'), 'utf8')
+  for (const token of ['keyword', 'number', 'string', 'comment']) {
+    assert.match(styles, new RegExp(`--dbx-syntax-${token}:`), `${token} color token should exist`)
+  }
+  assert.match(styles, /html\.dark\s*\{[^}]*--dbx-syntax-keyword:/s)
+  assert.match(editor, /HighlightStyle\.define\(/)
+  assert.match(editor, /syntaxHighlighting\(sqlHighlightStyle\)/)
+  assert.doesNotMatch(editor, /defaultHighlightStyle/)
+})
+
 test('dev build loads the mock before the editor and production removes dev output', (t) => {
   const root = copyProject(t)
   mkdirSync(join(root, 'src/editor/dev'), { recursive: true })
