@@ -18,6 +18,7 @@ import {
   selectionToTsv,
   selectionToTsvFromMap
 } from '../../../../src/editor/grid/gridLogic.ts'
+import { formatAggregateValues } from '../../../../src/editor/grid/aggregate.ts'
 
 function source(rows: Cell[][], calls: number[] = []): GridSource {
   const columns: Column[] = [{ name: 'id', type: 'integer' }, { name: 'amount', type: 'numeric' }]
@@ -140,21 +141,55 @@ test('sparse page selections copy and aggregate without a dense row buffer', () 
   const columns = [{ name: 'amount', type: 'numeric' }]
   assert.equal(selectionToTsvFromMap(rows, selection, 200, columns), '0.10\n0.20')
   assert.deepEqual(aggregateSelectionFromMap(rows, selection, 200, 1), {
-    count: 2, numericCount: 2, loadedCount: 2, partial: false, sum: '0.3', average: '0.15', min: '0.1', max: '0.2'
+    count: 2, numericCount: 2, loadedCount: 2, partial: false, scale: 2, sum: '0.3', average: '0.15', min: '0.1', max: '0.2'
   })
 })
 
 test('selection aggregate sums decimal values without floating point drift', () => {
   const selection = selectCell(selectCell(createSelection(), 0, 0), 2, 0, true)
   assert.deepEqual(aggregateSelection([['0.10'], ['0.20'], ['0.30']], selection), {
-    count: 3, numericCount: 3, sum: '0.6', average: '0.2', min: '0.1', max: '0.3'
+    count: 3, numericCount: 3, scale: 2, sum: '0.6', average: '0.2', min: '0.1', max: '0.3'
   })
 })
 
 test('selection aggregate reports when selected rows are outside the loaded cache', () => {
   const selection = selectCell(selectCell(createSelection(), 0, 0), 1, 0, true)
   assert.deepEqual(aggregateSelection([['2'], [null]], selection, new Set([0])), {
-    count: 2, numericCount: 1, sum: '2', average: '2', min: '2', max: '2', loadedCount: 1, partial: true
+    count: 2, numericCount: 1, scale: 0, sum: '2', average: '2', min: '2', max: '2', loadedCount: 1, partial: true
+  })
+})
+
+test('aggregate display groups values, preserves declared scale and rounds averages by column scale', () => {
+  assert.deepEqual(formatAggregateValues({
+    count: 2,
+    numericCount: 2,
+    scale: 12,
+    sum: '7254406.414285714286',
+    average: '3627203.207142857143',
+    min: '3627203.207142857143',
+    max: '3627203.207142857143'
+  }, ['numeric(20,2)']), {
+    sum: '7,254,406.41',
+    average: '3,627,203.2071',
+    min: '3,627,203.21',
+    max: '3,627,203.21'
+  })
+})
+
+test('aggregate display limits integer averages to two decimals without changing exact sums', () => {
+  assert.deepEqual(formatAggregateValues({
+    count: 2,
+    numericCount: 2,
+    scale: 0,
+    sum: '7254406',
+    average: '3627203.207142857143',
+    min: '3627203',
+    max: '3627204'
+  }, ['int8']), {
+    sum: '7,254,406',
+    average: '3,627,203.21',
+    min: '3,627,203',
+    max: '3,627,204'
   })
 })
 
