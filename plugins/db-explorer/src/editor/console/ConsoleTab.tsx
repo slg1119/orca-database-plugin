@@ -7,7 +7,7 @@ import { LIMITS, parseAppError } from '../../shared/protocol.ts'
 import { classify, type Dialect } from '../../shared/sql/index.ts'
 import type { EditorServices } from '../services.ts'
 import { handleConsoleSplitKeydown } from './keyboard.ts'
-import { bindConsoleFlushTriggers, createConsolePersistence, restoreConsole, type ConsoleRecord, type ConsoleStorage } from './persistence.ts'
+import { bindConsoleFlushTriggers, createConsolePersistence, restoreConsole, runAfterConsolePersistence, type ConsoleRecord, type ConsoleStorage } from './persistence.ts'
 import { SqlEditor } from './SqlEditor.tsx'
 import { formatRowCount } from '../row-count.ts'
 import {
@@ -182,7 +182,7 @@ export function ConsoleTab(props: {
     jobStartedAtRef.current = Date.now()
     setElapsedTick(jobStartedAtRef.current)
     const startedAt = jobStartedAtRef.current
-    const outcome = await runQueryWithConfirmation(
+    const startQuery = () => runQueryWithConfirmation(
       (input) => services.withPassword(conn, () => services.request('query.start', {
         conn,
         consoleId,
@@ -193,6 +193,28 @@ export function ConsoleTab(props: {
       { confirmed: false },
       services.confirm,
     )
+    let outcome: Awaited<ReturnType<typeof runQueryWithConfirmation>>
+    try {
+      const persistence = persistenceRef.current
+      if (!persistence) throw new Error('Console persistence is not ready')
+      outcome = await runAfterConsolePersistence(persistence, {
+        id: consoleId,
+        title: `Console: ${conn.name}`,
+        sql: editorRef.current?.state.doc.toString() ?? sqlRef.current,
+        schema: schemaRef.current,
+      }, startQuery)
+    } catch (error) {
+      setStarting(false)
+      queryBusyRef.current = false
+      const parsed = parseAppError(error)
+      setOutputError({
+        sql: target.sql,
+        code: parsed.code,
+        message: `Could not save the console before running: ${parsed.message}`,
+        elapsedMs: Date.now() - startedAt,
+      })
+      return
+    }
     setStarting(false)
     if (outcome.kind === 'started') {
       activeJobRef.current = outcome.jobId
@@ -274,6 +296,9 @@ export function ConsoleTab(props: {
     const flushTriggers = bindConsoleFlushTriggers(
       flushConsole,
       handler => orca.on('editor.flush', handler),
+      window,
+      document,
+      editorHost.current ?? undefined,
     )
     let disposed = false
     const open = async () => {
@@ -289,6 +314,7 @@ export function ConsoleTab(props: {
           typeof (entry as QueryHistoryEntry).ok === 'boolean',
         ).slice(0, LIMITS.historyEntries) : [])
         if (saved) {
+          persistence.observe(saved)
           setSqlText(saved.sql)
           setSchema(saved.schema)
           schemaRef.current = saved.schema
@@ -509,7 +535,17 @@ export function ConsoleTab(props: {
         completion={completion}
         colorScheme={colorScheme}
         errorPosition={errorPosition}
-        onChange={(value) => { setSqlText(value); setErrorPosition(null) }}
+        onChange={(value) => {
+          sqlRef.current = value
+          persistenceRef.current?.writeMirror({
+            id: consoleId,
+            title: `Console: ${conn.name}`,
+            sql: value,
+            schema: schemaRef.current,
+          })
+          setSqlText(value)
+          setErrorPosition(null)
+        }}
         onRunStatement={() => run('statement')}
         onRunScript={() => run('script')}
         onCancel={cancel}
