@@ -120,7 +120,9 @@ function TopToolbar({ onAddConnection }: { onAddConnection(): void }) {
     </label>
     <label class="toolbar-select schema-picker">
       <select aria-label="Schema" value={consoleTools?.schema ?? (current?.kind === 'table' || current?.kind === 'ddl' ? current.schema : '')} disabled={!isConsole || !consoleTools?.schemas.length} onChange={event => consoleTools?.chooseSchema(event.currentTarget.value)}>
-        {!consoleTools?.schemas.length && <option value="">{current?.kind === 'table' || current?.kind === 'ddl' ? current.schema : 'Schema'}</option>}
+        {!consoleTools?.schemas.length && (current?.kind === 'table' || current?.kind === 'ddl'
+          ? <option value={current.schema}>{current.schema}</option>
+          : <option value="">Schema</option>)}
         {consoleTools?.schemas.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
       </select>
     </label>
@@ -225,14 +227,21 @@ function EditorWorkspace({ onAddConnection, services }: { onAddConnection(): voi
     return View ? <View tab={tab} conn={conn} services={services} isActive={tab.id === activeId} /> : null
   }
 
+  // Connection tabs follow renames; other tabs keep the title they were opened with.
+  const titleOf = (tab: typeof values[number]) => {
+    if (tab.kind !== 'connection') return tab.title
+    const name = connections.find(item => item.id === tab.connId)?.name
+    return name ? `Connection: ${name}` : tab.title
+  }
+
   return <main class="editor-workspace">
     {values.length > 0 && <div class="tab-strip" role="tablist" aria-label="Open database views">
       <div class="tab-list-scroll">
         {values.map(tab => <div class={`tab-chip ${activeId === tab.id ? 'active' : ''}`} key={tab.id} role="presentation" onAuxClick={event => { if (event.button === 1) { event.preventDefault(); closeAndFocus(tab.id) } }}>
-          <button type="button" id={`tab-${tab.id}`} role="tab" aria-controls={`panel-${tab.id}`} aria-selected={activeId === tab.id} onClick={() => { activeTabId.value = tab.id }} title={tab.title}>
-            <span class={`tab-kind tab-kind-${tab.kind}`} aria-hidden="true">{tab.kind === 'console' ? '›_' : tab.kind === 'table' ? '▦' : tab.kind === 'ddl' ? '{ }' : '⚙'}</span><span class="tab-title">{tab.title}</span>
+          <button type="button" id={`tab-${tab.id}`} role="tab" aria-controls={`panel-${tab.id}`} aria-selected={activeId === tab.id} onClick={() => { activeTabId.value = tab.id }} title={titleOf(tab)}>
+            <span class={`tab-kind tab-kind-${tab.kind}`} aria-hidden="true">{tab.kind === 'console' ? '›_' : tab.kind === 'table' ? '▦' : tab.kind === 'ddl' ? '{ }' : '⚙'}</span><span class="tab-title">{titleOf(tab)}</span>
           </button>
-          <button class="tab-close" type="button" aria-label={`Close ${tab.title}`} title={isMacOSPlatform() ? 'Close tab (⇧⌘W)' : 'Close tab (Ctrl+Shift+W)'} onClick={event => { event.stopPropagation(); closeAndFocus(tab.id) }}>×</button>
+          <button class="tab-close" type="button" aria-label={`Close ${titleOf(tab)}`} title={isMacOSPlatform() ? 'Close tab (⇧⌘W)' : 'Close tab (Ctrl+Shift+W)'} onClick={event => { event.stopPropagation(); closeAndFocus(tab.id) }}>×</button>
         </div>)}
       </div>
       {connections.length > 0 && <button id="tab-add" class="icon-button tab-add" type="button" aria-label="Add connection" title="Add connection" onClick={onAddConnection} disabled={readOnlyDoc.value}>＋</button>}
@@ -241,7 +250,7 @@ function EditorWorkspace({ onAddConnection, services }: { onAddConnection(): voi
       {currentConn && <><span>{currentConn.name} · {driverLabel(currentConn)}</span><span aria-hidden="true">›</span></>}
       {(current.kind === 'table' || current.kind === 'ddl') && <><span>{current.schema}</span><span aria-hidden="true">›</span><strong>{current.kind === 'table' ? current.table : current.name}</strong></>}
       {current.kind === 'console' && <strong>{current.title}</strong>}
-      {current.kind === 'connection' && <strong>{current.title}</strong>}
+      {current.kind === 'connection' && <strong>{titleOf(current)}</strong>}
     </div>}
     <div class="tab-content">
       {values.length > 0 ? values.map(tab => <div class="tab-panel" id={`panel-${tab.id}`} key={tab.id} role="tabpanel" aria-labelledby={`tab-${tab.id}`} hidden={activeId !== tab.id}>{renderTab(tab)}</div>) : connections.length === 0 ? <div class="welcome-state">
