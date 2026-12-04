@@ -1160,6 +1160,15 @@ function newConnectionId(taken) {
 }
 
 // src/editor/store/doc-model.ts
+function changeAndFlushDocSession(session2, value2, handlers2) {
+  session2.change(value2);
+  void session2.flush().then(handlers2.onSuccess, handlers2.onError);
+}
+function formatDocFlushError(error) {
+  const detail = error instanceof Error ? error.message : String(error);
+  const code2 = typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" ? ` (${error.code})` : "";
+  return `Could not sync workspace changes to Orca${code2}: ${detail}`;
+}
 function decodeDoc(content2) {
   if (content2.kind !== "text") return { raw: "", parsed: null, error: "This editor expects a text .orcadb file" };
   const parsed = parseOrcadb(content2.text);
@@ -1183,16 +1192,20 @@ function subscribeDocSession(session2, receive) {
 // src/editor/store/doc.ts
 var doc = y3(emptyDoc());
 var docError = y3(null);
+var docSyncError = y3(null);
 var readOnlyDoc = y3(false);
 var session = null;
 var rawText = "";
+var flushRevision = 0;
 function showValue(value2) {
   rawText = value2.raw;
   docError.value = value2.error;
+  docSyncError.value = null;
   if (value2.parsed) doc.value = value2.parsed;
 }
 function connectDocSession(next) {
   session = next;
+  flushRevision++;
   readOnlyDoc.value = next.readOnly;
   subscribeDocSession(next, showValue);
 }
@@ -1202,7 +1215,16 @@ function updateDoc(mutate) {
   doc.value = next;
   rawText = serializeOrcadb(next);
   docError.value = null;
-  session.change({ raw: rawText, parsed: next, error: null });
+  const currentSession = session;
+  const revision = ++flushRevision;
+  changeAndFlushDocSession(currentSession, { raw: rawText, parsed: next, error: null }, {
+    onSuccess: () => {
+      if (session === currentSession && revision === flushRevision) docSyncError.value = null;
+    },
+    onError: (error) => {
+      if (session === currentSession) docSyncError.value = formatDocFlushError(error);
+    }
+  });
 }
 
 // src/shared/protocol.ts
@@ -2408,6 +2430,23 @@ function statementsAt(sql2, dialect2, selection) {
     previous = statement;
   }
   return previous === void 0 ? [] : [previous];
+}
+
+// src/editor/keyboard.ts
+function isOrcaSaveShortcut(event) {
+  return (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s";
+}
+
+// src/editor/console/keyboard.ts
+function handleConsoleSplitKeydown(event, editorPercent, minimum, setEditorPercent) {
+  if (isOrcaSaveShortcut(event)) return;
+  const step = event.shiftKey ? 10 : 2;
+  if (event.key === "ArrowUp") setEditorPercent(editorPercent - step);
+  else if (event.key === "ArrowDown") setEditorPercent(editorPercent + step);
+  else if (event.key === "Home") setEditorPercent(minimum);
+  else if (event.key === "End") setEditorPercent(100 - minimum);
+  else return;
+  event.preventDefault();
 }
 
 // src/editor/console/persistence.ts
@@ -24166,6 +24205,8 @@ function SqlEditor(props) {
           theme2.current.of(editorTheme(props.colorScheme)),
           errorMark.current.of(errorDecoration(null, 0)),
           keymap.of([
+            // Return false so CodeMirror leaves Orca's frame-level save shortcut unhandled.
+            { key: "Mod-s", run: () => false },
             { key: "Shift-Mod-Enter", run: () => {
               handlers2.current.onRunScript();
               return true;
@@ -24754,16 +24795,7 @@ function ConsoleTab(props) {
         onPointerCancel: () => {
           splitDrag.current = null;
         },
-        onKeyDown: (event) => {
-          const minimum = minimumSplitPercent();
-          const step = event.shiftKey ? 10 : 2;
-          if (event.key === "ArrowUp") setEditorPercent(editorPercent - step);
-          else if (event.key === "ArrowDown") setEditorPercent(editorPercent + step);
-          else if (event.key === "Home") setEditorPercent(minimum);
-          else if (event.key === "End") setEditorPercent(100 - minimum);
-          else return;
-          event.preventDefault();
-        }
+        onKeyDown: (event) => handleConsoleSplitKeydown(event, editorPercent, minimumSplitPercent(), setEditorPercent)
       }
     ),
     /* @__PURE__ */ a4("section", { class: "dbx-output-area", "aria-label": "Query output", children: [
@@ -25279,6 +25311,45 @@ function estimateColumnWidths(columns, rows, min = 72, max = 420) {
   });
 }
 
+// src/editor/grid/key-handler.ts
+function handleGridKeydown(event, context) {
+  if (isOrcaSaveShortcut(event)) return;
+  const target = event.target;
+  if (target.matches("input, textarea, select, button")) return;
+  const command2 = event.metaKey || event.ctrlKey;
+  if (command2 && event.key.toLowerCase() === "a") {
+    event.preventDefault();
+    context.applySelection(selectAllLoaded(context.selection, context.rows));
+    return;
+  }
+  if (command2 && event.key.toLowerCase() === "c") {
+    event.preventDefault();
+    context.copySelection();
+    return;
+  }
+  if (context.recordOpen && (event.key === "ArrowUp" || event.key === "ArrowDown") && context.activeRow !== null) {
+    event.preventDefault();
+    const nextRow2 = Math.max(0, Math.min(context.rowCount - 1, context.activeRow + (event.key === "ArrowUp" ? -1 : 1)));
+    context.applySelection(selectCell(createSelection(), nextRow2, context.activeCol));
+    context.requestPage(Math.floor(nextRow2 / LIMITS.pageRows));
+    return;
+  }
+  const movement = {
+    ArrowUp: [-1, 0],
+    ArrowDown: [1, 0],
+    ArrowLeft: [0, -1],
+    ArrowRight: [0, 1]
+  };
+  const delta = movement[event.key];
+  if (!delta || !context.columnCount) return;
+  event.preventDefault();
+  const base2 = context.selection.focus ?? { row: context.selection.rowFocus ?? 0, col: 0 };
+  const nextRow = Math.max(0, Math.min(Math.max(0, context.rowCount - 1), base2.row + delta[0]));
+  const nextCol = Math.max(0, Math.min(context.columnCount - 1, base2.col + delta[1]));
+  context.applySelection(selectCell(context.selection, nextRow, nextCol, event.shiftKey));
+  context.requestPage(Math.floor(nextRow / LIMITS.pageRows));
+}
+
 // src/editor/grid/aggregate.ts
 var integerTypes = /* @__PURE__ */ new Set([
   "int2",
@@ -25643,42 +25714,22 @@ function Grid(props) {
     copyText2(value2);
     copyBuffer.current = null;
   };
-  const handleKeyDown = (event) => {
-    const target = event.target;
-    if (target.matches("input, textarea, select, button")) return;
-    const command2 = event.metaKey || event.ctrlKey;
-    if (command2 && event.key.toLowerCase() === "a") {
-      event.preventDefault();
-      applySelection(selectAllLoaded(selection, rows.keys()));
-      return;
-    }
-    if (command2 && event.key.toLowerCase() === "c") {
-      event.preventDefault();
+  const handleKeyDown = (event) => handleGridKeydown(event, {
+    selection,
+    rows: rows.keys(),
+    recordOpen,
+    activeRow,
+    activeCol,
+    rowCount,
+    columnCount: source.columns.length,
+    applySelection,
+    copySelection: () => {
       void copySelection();
-      return;
+    },
+    requestPage: (page) => {
+      void requestPage(page);
     }
-    if (recordOpen && (event.key === "ArrowUp" || event.key === "ArrowDown") && activeRow !== null) {
-      event.preventDefault();
-      const nextRow2 = Math.max(0, Math.min(rowCount - 1, activeRow + (event.key === "ArrowUp" ? -1 : 1)));
-      applySelection(selectCell(createSelection(), nextRow2, activeCol));
-      void requestPage(Math.floor(nextRow2 / LIMITS.pageRows));
-      return;
-    }
-    const movement = {
-      ArrowUp: [-1, 0],
-      ArrowDown: [1, 0],
-      ArrowLeft: [0, -1],
-      ArrowRight: [0, 1]
-    };
-    const delta = movement[event.key];
-    if (!delta || !source.columns.length) return;
-    event.preventDefault();
-    const base2 = selection.focus ?? { row: selection.rowFocus ?? 0, col: 0 };
-    const nextRow = Math.max(0, Math.min(Math.max(0, rowCount - 1), base2.row + delta[0]));
-    const nextCol = Math.max(0, Math.min(source.columns.length - 1, base2.col + delta[1]));
-    applySelection(selectCell(selection, nextRow, nextCol, event.shiftKey));
-    void requestPage(Math.floor(nextRow / LIMITS.pageRows));
-  };
+  });
   const openContextMenu = (event, row, col) => {
     event.preventDefault();
     if (!isCellSelected(selection, row, col, Math.max(rowCount, loadedEnd), source.columns.length)) applySelection(selectCell(createSelection(), row, col));
@@ -26202,6 +26253,7 @@ function App() {
       readOnlyDoc.value && /* @__PURE__ */ a4("span", { class: "readonly-banner", children: "Document is read only" }),
       /* @__PURE__ */ a4("button", { type: "button", class: "header-add", disabled: readOnlyDoc.value, onClick: addConnection, children: "\uFF0B Add connection" })
     ] }),
+    docSyncError.value && /* @__PURE__ */ a4("div", { class: "error-panel workspace-sync-error", role: "alert", children: /* @__PURE__ */ a4("p", { children: docSyncError.value }) }),
     connections.length === 0 && tabs.value.length === 0 ? /* @__PURE__ */ a4("main", { class: "welcome-state", children: [
       /* @__PURE__ */ a4("div", { class: "welcome-art", children: [
         /* @__PURE__ */ a4("span", { children: "\u2318" }),

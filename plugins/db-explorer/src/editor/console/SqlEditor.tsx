@@ -51,6 +51,8 @@ export function SqlEditor(props: SqlEditorProps): null {
           theme.current.of(editorTheme(props.colorScheme)),
           errorMark.current.of(errorDecoration(null, 0)),
           keymap.of([
+            // Return false so CodeMirror leaves Orca's frame-level save shortcut unhandled.
+            { key: 'Mod-s', run: () => false },
             { key: 'Shift-Mod-Enter', run: () => { handlers.current.onRunScript(); return true } },
             { key: 'Mod-Enter', run: () => { handlers.current.onRunStatement(); return true } },
             { key: 'Escape', run: () => handlers.current.onCancel() },
