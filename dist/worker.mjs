@@ -582,9 +582,12 @@ function requiredText2(value, label) {
   if (typeof value !== "string" || !value) throw appError("invalid", `${label} is required`);
   return value;
 }
-function toTableQuery(schema, table, columns, sort, filter) {
+function toTableQuery(schema, table, columns, sort, filter, indexes = []) {
   const names = new Set(columns.map((column) => column.name));
   const validSort = (sort ?? []).filter((item) => names.has(item.column)).map((item) => ({ column: item.column, dir: item.dir }));
+  const primaryColumns = indexes.find((index) => index.primary)?.columns.filter((name) => names.has(name)) ?? [];
+  const sortColumns = new Set(validSort.map((item) => item.column));
+  const stableSort = validSort.length === 0 ? primaryColumns.map((column) => ({ column, dir: "asc" })) : [...validSort, ...primaryColumns.filter((column) => !sortColumns.has(column)).map((column) => ({ column, dir: "asc" }))];
   const filters = Object.entries(filter?.columns ?? []).flatMap(([column, text]) => {
     if (!names.has(column)) return [];
     const parsed = parseColumnFilter(text);
@@ -594,7 +597,7 @@ function toTableQuery(schema, table, columns, sort, filter) {
     schema,
     table,
     columns: columnsOnly(columns),
-    sort: validSort,
+    sort: stableSort,
     filters,
     ...filter?.search?.trim() ? { search: filter.search.trim() } : {},
     ...filter?.where?.trim() ? { where: filter.where.trim() } : {}
@@ -634,7 +637,7 @@ function registerTableHandlers(context) {
     const sort = input.sort;
     const filter = input.filter;
     return sessions2.withMeta(conn, async (session, driver) => {
-      const query = toTableQuery(schema, table, detail.columns, sort, filter);
+      const query = toTableQuery(schema, table, detail.columns, sort, filter, detail.indexes);
       const page = driver.pageSql({ ...query, offset: input.offset, limit: limit + 1 });
       const outcome = await session.execute(page.sql, { maxRows: limit + 1, params: page.params });
       if (outcome.kind !== "rows") throw appError("driver", "Table page query did not return rows");
@@ -668,7 +671,7 @@ function registerTableHandlers(context) {
     const detail = await tableDetail(context, conn, schema, table);
     const filter = input.filter;
     return sessions2.withMeta(conn, async (session, driver) => {
-      const query = toTableQuery(schema, table, detail.columns, void 0, filter);
+      const query = toTableQuery(schema, table, detail.columns, void 0, filter, detail.indexes);
       const count = driver.countSql(query);
       let timer;
       try {
@@ -720,7 +723,7 @@ function registerTableHandlers(context) {
       } else {
         if (!Number.isInteger(key.offset) || key.offset < 0) throw appError("invalid", "Row offset is invalid");
         offset = key.offset;
-        query = toTableQuery(schema, table, detail.columns, key.sort, key.filter);
+        query = toTableQuery(schema, table, detail.columns, key.sort, key.filter, detail.indexes);
       }
       const page = driver.pageSql({ ...query, offset, limit: 1 });
       const outcome = await session.execute(page.sql, { maxRows: 1, params: page.params });
@@ -785,7 +788,7 @@ function registerExportHandlers(context) {
           let offset = 0;
           while (offset <= LIMITS.exportMaxRows) {
             const pageSize = Math.min(1e3, LIMITS.exportMaxRows + 1 - offset);
-            const query = toTableQuery(schema, table, detail.columns, sort, filter);
+            const query = toTableQuery(schema, table, detail.columns, sort, filter, detail.indexes);
             const page = driver.pageSql({ ...query, offset, limit: pageSize });
             const outcome = await session.execute(page.sql, { maxRows: pageSize, params: page.params });
             if (outcome.kind !== "rows") throw appError("driver", "Table export query did not return rows");
