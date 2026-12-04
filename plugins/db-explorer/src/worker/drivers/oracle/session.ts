@@ -21,9 +21,6 @@ export function normalizeSql(sql: string): string {
   return plsql ? trimmed : trimmed.replace(/;+\s*$/, '')
 }
 
-function isRows(result: ExecOutcome): result is Extract<ExecOutcome, { kind: 'rows' }> {
-  return result.kind === 'rows'
-}
 
 export function makeSession(connection: OracleConnection, target: ResolvedTarget): Session {
   let closed = false
