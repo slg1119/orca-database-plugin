@@ -5,6 +5,36 @@ import { fileURLToPath } from 'node:url'
 const pluginRoot = fileURLToPath(new URL('.', import.meta.url))
 const workerBanner = "import { createRequire as __cr } from 'node:module'; import { fileURLToPath as __fu } from 'node:url'; import { dirname as __dn } from 'node:path'; const require = __cr(import.meta.url); const __filename = __fu(import.meta.url); const __dirname = __dn(__filename);"
 
+/** @param {string} what */
+const unsupported = (what) => `throw new Error(${JSON.stringify(`${what} is not supported by DB Explorer`)})`
+/**
+ * Driver features DB Explorer never uses, replaced at build time so their code is not shipped:
+ * Azure AD sign-in for SQL Server (and the browser launcher it pulls in), the Amazon RDS CA bundle
+ * behind mysql2's deprecated `ssl: 'Amazon RDS'` profile, and MongoDB's mongocryptd spawner for
+ * automatic client-side encryption. `whatwg-url` (with its Unicode tables) becomes Node's own
+ * WHATWG `URL`, which is all mongodb-connection-string-url uses.
+ */
+/** @type {Record<string, string>} */
+export const workerStubs = {
+  '@azure/identity': ['UsernamePasswordCredential', 'ManagedIdentityCredential', 'DefaultAzureCredential', 'ClientSecretCredential']
+    .map(name => `export class ${name} { constructor() { ${unsupported('Azure Active Directory authentication')} } }`).join('\n'),
+  '@azure/core-auth': 'export function isTokenCredential() { return false }',
+  'aws-ssl-profiles': 'module.exports = { ca: [] }',
+  'whatwg-url': 'module.exports = { URL: globalThis.URL, URLSearchParams: globalThis.URLSearchParams }',
+  'mongocryptd_manager': `export class MongocryptdManager { constructor() { ${unsupported('MongoDB automatic encryption')} } }`
+}
+
+/** @type {import('esbuild').Plugin} */
+const stubUnusedDriverFeatures = {
+  name: 'stub-unused-driver-features',
+  setup(build) {
+    build.onResolve({ filter: /^(@azure\/identity|@azure\/core-auth|aws-ssl-profiles|whatwg-url)$/ }, args => ({ path: args.path, namespace: 'dbx-stub' }))
+    build.onResolve({ filter: /\/mongocryptd_manager(\.js)?$/ }, args =>
+      args.importer.includes(`${sep}mongodb${sep}`) ? { path: 'mongocryptd_manager', namespace: 'dbx-stub' } : undefined)
+    build.onLoad({ filter: /.*/, namespace: 'dbx-stub' }, args => ({ contents: workerStubs[args.path], loader: 'js' }))
+  }
+}
+
 /** @param {string} root @returns {import('esbuild').BuildOptions} */
 export function workerOptions(root = pluginRoot) {
   return {
@@ -21,6 +51,7 @@ export function workerOptions(root = pluginRoot) {
     chunkNames: 'chunks/[name]-[hash]',
     external: ['pg-native', 'cpu-features', '*.node', '@aws-sdk/credential-providers', '@mongodb-js/zstd', 'gcp-metadata', 'kerberos', 'mongodb-client-encryption', 'snappy', 'socks'],
     banner: { js: workerBanner },
+    plugins: [stubUnusedDriverFeatures],
     preserveSymlinks: true,
     metafile: true
   }
