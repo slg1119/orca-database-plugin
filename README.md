@@ -33,6 +33,13 @@ Use the **DB** status-bar button, run **Open last database workspace** from the
 command palette, or press **⌘/Ctrl+Shift+D**. This searches local workspaces
 only; remote and WSL workspaces are not included.
 
+## Sidebar panel
+
+Open the **DB Explorer** panel from Orca's right sidebar for a compact connection
+list, quick SQL editor, and results grid. The panel uses connections from the
+last opened `.orcadb` workspace; use **Open workspace** to switch to the full
+editor tab.
+
 ## Saving
 
 Workspace changes are sent to the Orca tab immediately. Save with **⌘/Ctrl+S**

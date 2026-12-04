@@ -157,6 +157,120 @@ test('workspace.noteOpened saves the matching file and updates the status bar to
   }
 })
 
+test('panel.workspace reads the last workspace and strips personal fields', async () => {
+  const root = await temporaryDirectory()
+  const file = join(root, 'panel.orcadb')
+  await writeFile(file, JSON.stringify({
+    format: 1,
+    connections: [{
+      id: 'pg', name: 'Local PG', driver: 'postgres', host: 'localhost', port: 5432,
+      user: 'private-user', password: 'private-password', custom: 'discarded',
+      tls: { mode: 'require', caFile: '/private/ca.pem' },
+      ssh: { host: 'jump', port: 22, user: 'private-ssh-user', password: 'private-ssh-password' },
+      schemas: ['app']
+    }]
+  }))
+  const mounted = await mountWorker(worker, {
+    host: mockHost({ storage: { lastWorkspace: { workspaceId: 'local-1', path: file, name: basename(file), at: 123 } } })
+  })
+  try {
+    const answer = await mounted.request('panel.workspace' as never, {} as never) as {
+      workspace: { name: string } | null
+      connections: unknown[]
+      error?: string
+    }
+    assert.deepEqual(answer, {
+      workspace: { name: 'panel.orcadb' },
+      connections: [{
+        id: 'pg', name: 'Local PG', driver: 'postgres', host: 'localhost', port: 5432,
+        tls: { mode: 'require' }, ssh: { host: 'jump', port: 22 }, schemas: ['app']
+      }]
+    })
+    assert.doesNotMatch(JSON.stringify(answer), /private-/)
+  } finally {
+    await mounted.deactivate()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('panel.workspace returns an empty workspace for missing files without exposing filesystem errors', async () => {
+  const mounted = await mountWorker(worker, {
+    host: mockHost({ storage: { lastWorkspace: {
+      workspaceId: 'local-1', path: join(tmpdir(), 'does-not-exist.orcadb'), name: 'missing.orcadb', at: 123
+    } } })
+  })
+  try {
+    const answer = await mounted.request('panel.workspace' as never, {} as never) as {
+      workspace: { name: string } | null
+      connections: unknown[]
+      error?: string
+    }
+    assert.equal(answer.workspace, null)
+    assert.deepEqual(answer.connections, [])
+    assert.match(answer.error ?? '', /unavailable|could not be read/i)
+    assert.doesNotMatch(answer.error ?? '', /ENOENT|does-not-exist/)
+  } finally {
+    await mounted.deactivate()
+  }
+})
+
+test('panel.workspace rejects invalid and overlarge workspace documents with safe errors', async () => {
+  const root = await temporaryDirectory()
+  const file = join(root, 'bad.orcadb')
+  const mounted = await mountWorker(worker, {
+    host: mockHost({ storage: { lastWorkspace: { workspaceId: 'local-1', path: file, name: 'bad.orcadb', at: 123 } } })
+  })
+  try {
+    await writeFile(file, '{invalid')
+    const invalid = await mounted.request('panel.workspace' as never, {} as never) as { workspace: unknown; error?: string }
+    assert.equal(invalid.workspace, null)
+    assert.match(invalid.error ?? '', /invalid json/i)
+
+    await writeFile(file, Buffer.alloc(1024 * 1024 + 1, 32))
+    const large = await mounted.request('panel.workspace' as never, {} as never) as { workspace: unknown; error?: string }
+    assert.equal(large.workspace, null)
+    assert.match(large.error ?? '', /1 mib|1 mb|too large/i)
+  } finally {
+    await mounted.deactivate()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('opening a different workspace posts a panel.workspaceChanged event', async () => {
+  const root = await temporaryDirectory()
+  const first = join(root, 'first.orcadb')
+  const second = join(root, 'second.orcadb')
+  const firstText = '{"format":1,"connections":[]}'
+  const secondText = '{"format":1,"connections":[{"id":"pg","name":"PG","driver":"postgres","host":"localhost","port":5432}]}'
+  await writeFile(first, firstText)
+  await writeFile(second, secondText)
+  const mounted = await mountWorker(worker, {
+    host: mockHost({
+      results: {
+        'workspace.list': {
+          workspaces: [{ id: 'local-1', kind: 'folder', name: 'Project', branch: null, path: root, hostId: 'local' }],
+          truncated: false
+        },
+        'statusBar.update': null
+      }
+    })
+  })
+  try {
+    for (const text of [firstText, secondText]) {
+      await mounted.request('workspace.noteOpened', {
+        workspaceId: 'local-1',
+        sha256: createHash('sha256').update(text).digest('hex'),
+        size: Buffer.byteLength(text)
+      })
+    }
+    assert.ok(mounted.posts.some(post => post.event === 'panel.workspaceChanged'
+      && (post.payload as { name?: string } | undefined)?.name === 'second.orcadb'))
+  } finally {
+    await mounted.deactivate()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('workspace.noteOpened reuses the current match for an identical fingerprint', async () => {
   const root = await temporaryDirectory()
   const file = join(root, 'database.orcadb')
@@ -212,6 +326,33 @@ test('open-last opens a recorded workspace after the host rejects its absolute p
       { workspaceId: 'local-1', path: 'recent.orcadb' }
     ])
     assert.ok(mounted.host.refusals.some(refusal => refusal.method === 'editor.open' && refusal.code === 'invalid_params'))
+  } finally {
+    await mounted.deactivate()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('panel.openWorkspace reuses the last-workspace opener and opens the full editor tab', async () => {
+  const root = await temporaryDirectory()
+  const file = join(root, 'from-panel.orcadb')
+  await writeFile(file, document)
+  const mounted = await mountWorker(worker, {
+    host: mockHost({
+      storage: { lastWorkspace: { workspaceId: 'local-1', path: file, name: basename(file), at: 123 } },
+      results: {
+        'workspace.list': { workspaces: [{ id: 'local-1', kind: 'folder', name: 'Project', branch: null, path: root, hostId: 'local' }], truncated: false },
+        'workspace.open': { opened: true },
+        'editor.open': { opened: true }
+      }
+    })
+  })
+  try {
+    await mounted.request('panel.openWorkspace' as never, {} as never)
+    assert.deepEqual(mounted.host.callsOf('workspace.open'), [{ workspaceId: 'local-1' }])
+    assert.deepEqual(mounted.host.callsOf('editor.open'), [
+      { workspaceId: 'local-1', path: file },
+      { workspaceId: 'local-1', path: 'from-panel.orcadb' }
+    ])
   } finally {
     await mounted.deactivate()
     await rm(root, { recursive: true, force: true })

@@ -912,8 +912,41 @@ function registerResultHandlers(context) {
 }
 
 // src/worker/handlers/workspace.ts
-import { stat as stat2 } from "node:fs/promises";
+import { open, stat as stat2 } from "node:fs/promises";
 import { isAbsolute, relative } from "node:path";
+
+// src/shared/orcadb.ts
+function isObject(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function emptyDoc() {
+  return { format: 1, connections: [] };
+}
+function parseOrcadb(text) {
+  if (!text.trim()) return { ok: true, doc: emptyDoc() };
+  const fail = (error) => ({ ok: false, error });
+  let value;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    return fail(`Invalid JSON: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (!isObject(value)) return fail("Document must be an object");
+  if (value.format !== 1) return fail("format must be 1");
+  if (!Array.isArray(value.connections)) return fail("connections must be an array");
+  for (const [index, connection] of value.connections.entries()) {
+    const path2 = `connections[${index}]`;
+    if (!isObject(connection)) return fail(`${path2} must be an object`);
+    for (const key of ["id", "name", "host"]) {
+      if (typeof connection[key] !== "string") return fail(`${path2}.${key} must be a string`);
+    }
+    if (connection.driver !== "postgres" && connection.driver !== "mysql" && connection.driver !== "oracle") {
+      return fail(`${path2}.driver must be postgres, mysql or oracle`);
+    }
+    if (!Number.isInteger(connection.port)) return fail(`${path2}.port must be an integer`);
+  }
+  return { ok: true, doc: value };
+}
 
 // src/worker/workspace-scan.ts
 import { createHash } from "node:crypto";
@@ -1005,7 +1038,9 @@ async function findMatchingWorkspaceFile(workspaces, focusedWorkspaceId, fingerp
 // src/worker/handlers/workspace.ts
 var LAST_WORKSPACE_KEY = "lastWorkspace";
 var MAX_DOCUMENT_BYTES = 64 * 1024 * 1024;
+var MAX_PANEL_DOCUMENT_BYTES = 1024 * 1024;
 var OPEN_LAST_NOTICE = "No database workspace yet. Create one from the + menu: New database workspace.";
+var PANEL_FILE_UNAVAILABLE = "The last database workspace file is unavailable or could not be read.";
 function invalidNoteInput() {
   throw appError("invalid", "Workspace document fingerprint is invalid");
 }
@@ -1033,6 +1068,68 @@ function isLastWorkspace(value) {
 function hostErrorCode(error) {
   const code = error?.code;
   return typeof code === "string" ? code : void 0;
+}
+function validatePanelInput(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).length > 0) {
+    throw appError("invalid", "Panel request does not accept input");
+  }
+}
+function panelConnection(connection) {
+  const safe = {
+    id: connection.id,
+    name: connection.name,
+    driver: connection.driver,
+    host: connection.host,
+    port: connection.port
+  };
+  if (typeof connection.database === "string") safe.database = connection.database;
+  if (typeof connection.connectString === "string") safe.connectString = connection.connectString;
+  if (typeof connection.readOnly === "boolean") safe.readOnly = connection.readOnly;
+  if (connection.color === "red" || connection.color === "orange" || connection.color === "yellow" || connection.color === "green" || connection.color === "blue" || connection.color === "purple") {
+    safe.color = connection.color;
+  }
+  if (connection.oracle && typeof connection.oracle.sid === "boolean") {
+    safe.oracle = { sid: connection.oracle.sid };
+  }
+  if (connection.tls && ["disable", "require", "verify-ca", "verify-full"].includes(connection.tls.mode)) {
+    safe.tls = { mode: connection.tls.mode };
+  }
+  if (connection.ssh && typeof connection.ssh.host === "string" && Number.isInteger(connection.ssh.port)) {
+    safe.ssh = { host: connection.ssh.host, port: connection.ssh.port };
+  }
+  if (Array.isArray(connection.schemas) && connection.schemas.every((schema) => typeof schema === "string")) {
+    safe.schemas = [...connection.schemas];
+  }
+  return safe;
+}
+async function readPanelDocument(path2) {
+  let file;
+  try {
+    file = await open(path2, "r");
+    const metadata = await file.stat();
+    if (!metadata.isFile()) return { error: PANEL_FILE_UNAVAILABLE };
+    if (metadata.size > MAX_PANEL_DOCUMENT_BYTES) {
+      return { error: "The last database workspace is too large for the sidebar (1 MiB maximum)." };
+    }
+    const bytes = Buffer.alloc(MAX_PANEL_DOCUMENT_BYTES + 1);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    if (offset > MAX_PANEL_DOCUMENT_BYTES) {
+      return { error: "The last database workspace is too large for the sidebar (1 MiB maximum)." };
+    }
+    return { text: bytes.subarray(0, offset).toString("utf8") };
+  } catch {
+    return { error: PANEL_FILE_UNAVAILABLE };
+  } finally {
+    try {
+      await file?.close();
+    } catch {
+    }
+  }
 }
 async function showNoWorkspace(context, signal) {
   await context.orca.storage.delete(LAST_WORKSPACE_KEY);
@@ -1078,16 +1175,34 @@ async function openLastWorkspace(context, signal) {
 function registerWorkspaceHandlers(context) {
   const { orca } = context;
   let cachedMatch;
+  orca.panels.handle("panel.workspace", async (input) => {
+    validatePanelInput(input);
+    const last = await orca.storage.get(LAST_WORKSPACE_KEY);
+    if (!isLastWorkspace(last)) return { workspace: null, connections: [] };
+    const file = await readPanelDocument(last.path);
+    if ("error" in file) return { workspace: null, connections: [], error: file.error };
+    const parsed = parseOrcadb(file.text);
+    if (!parsed.ok) {
+      return { workspace: null, connections: [], error: `The last database workspace is invalid: ${parsed.error}` };
+    }
+    return {
+      workspace: { name: last.name },
+      connections: parsed.doc.connections.map(panelConnection)
+    };
+  });
+  orca.panels.handle("panel.openWorkspace", async (input, { signal }) => {
+    validatePanelInput(input);
+    await openLastWorkspace(context, signal);
+    return null;
+  });
   orca.panels.handle("workspace.noteOpened", async (input, { signal }) => {
     const note = validateNoteOpenedInput(input);
     const fingerprint2 = `${note.sha256.toLowerCase()}:${note.size}`;
+    const previous = await orca.storage.get(LAST_WORKSPACE_KEY);
     let match = null;
     if (cachedMatch?.fingerprint === fingerprint2) {
-      const stored = await orca.storage.get(LAST_WORKSPACE_KEY);
-      if (isLastWorkspace(stored) && stored.workspaceId === cachedMatch.record.workspaceId && stored.path === cachedMatch.record.path && stored.name === cachedMatch.record.name) {
+      if (isLastWorkspace(previous) && previous.workspaceId === cachedMatch.record.workspaceId && previous.path === cachedMatch.record.path && previous.name === cachedMatch.record.name) {
         match = { ...cachedMatch.record, at: Date.now() };
-        cachedMatch = { fingerprint: fingerprint2, record: match };
-        await orca.storage.set(LAST_WORKSPACE_KEY, match);
       } else {
         cachedMatch = void 0;
       }
@@ -1098,12 +1213,14 @@ function registerWorkspaceHandlers(context) {
         sha256: note.sha256,
         size: note.size
       });
-      if (match) {
-        cachedMatch = { fingerprint: fingerprint2, record: match };
-        await orca.storage.set(LAST_WORKSPACE_KEY, match);
-      }
     }
-    const last = match ?? await orca.storage.get(LAST_WORKSPACE_KEY);
+    if (match) {
+      const changed = !isLastWorkspace(previous) || previous.workspaceId !== match.workspaceId || previous.path !== match.path || previous.name !== match.name;
+      cachedMatch = { fingerprint: fingerprint2, record: match };
+      await orca.storage.set(LAST_WORKSPACE_KEY, match);
+      if (changed) orca.panels.post("panel.workspaceChanged", { name: match.name });
+    }
+    const last = match ?? previous;
     if (isLastWorkspace(last)) {
       try {
         await orca.host.call("statusBar.update", {
@@ -1225,10 +1342,10 @@ function scanToken(sql, start, dialect, delimiter) {
     qPrefix.lastIndex = start;
     const prefix = qPrefix.exec(sql);
     if (prefix !== null && qPrefix.lastIndex < sql.length) {
-      const open = String.fromCodePoint(sql.codePointAt(qPrefix.lastIndex));
-      const close = { "[": "]", "{": "}", "(": ")", "<": ">" }[open] ?? open;
+      const open2 = String.fromCodePoint(sql.codePointAt(qPrefix.lastIndex));
+      const close = { "[": "]", "{": "}", "(": ")", "<": ">" }[open2] ?? open2;
       const closing = close + "'";
-      const end = sql.indexOf(closing, qPrefix.lastIndex + open.length);
+      const end = sql.indexOf(closing, qPrefix.lastIndex + open2.length);
       return { kind: "quoted", end: end < 0 ? sql.length : end + closing.length };
     }
   }

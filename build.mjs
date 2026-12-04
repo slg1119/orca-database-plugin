@@ -47,13 +47,34 @@ export function editorOptions(root = pluginRoot) {
   }
 }
 
-/** @param {import('esbuild').BuildResult} result @param {string} entry */
-function editorScript(result, entry) {
+/** @param {string} root @returns {import('esbuild').BuildOptions} */
+export function panelOptions(root = pluginRoot) {
+  return {
+    absWorkingDir: root,
+    entryPoints: ['src/panel/main.tsx'],
+    outdir: 'panel',
+    platform: 'browser',
+    target: 'es2022',
+    format: 'esm',
+    bundle: true,
+    jsx: 'automatic',
+    jsxImportSource: 'preact',
+    minify: false,
+    legalComments: 'eof',
+    entryNames: 'assets/panel-[hash]',
+    assetNames: 'assets/[name]-[hash]',
+    preserveSymlinks: true,
+    metafile: true
+  }
+}
+
+/** @param {import('esbuild').BuildResult} result @param {string} entry @param {string} outputDirectory */
+function editorScript(result, entry, outputDirectory = 'editor') {
   const output = Object.entries(result.metafile?.outputs ?? {}).find(([path, info]) =>
     info.entryPoint === entry && path.endsWith('.js')
   )
   if (!output) throw new Error(`No JavaScript bundle emitted for ${entry}`)
-  return relative(join(pluginRoot, 'editor'), resolve(pluginRoot, output[0])).split(sep).join('/')
+  return relative(join(pluginRoot, outputDirectory), resolve(pluginRoot, output[0])).split(sep).join('/')
 }
 
 /** @param {string[]} scripts @param {string} styles */
@@ -87,31 +108,41 @@ function filesIn(directory) {
 export function checkOutputs(root = pluginRoot) {
   const editorRoot = join(root, 'editor')
   const distFiles = filesIn(join(root, 'dist'))
-  const editorFiles = filesIn(editorRoot)
-  for (const file of [...distFiles, ...editorFiles]) {
+  const uiOutputs = [
+    { name: 'Editor', directory: editorRoot },
+    { name: 'Panel', directory: join(root, 'panel') }
+  ].map(output => ({
+    ...output,
+    files: existsSync(output.directory) ? filesIn(output.directory) : []
+  }))
+  for (const file of [...distFiles, ...uiOutputs.flatMap(output => output.files)]) {
     if (extname(file).toLowerCase() === '.node') {
       throw new Error(`Native binary is not allowed: ${relative(root, file)}`)
     }
   }
 
-  for (const file of editorFiles) {
-    if (['.js', '.mjs', '.cjs', '.html'].includes(extname(file)) &&
-        /\b(?:eval|Function)\s*\(/.test(readFileSync(file, 'utf8'))) {
-      throw new Error(`Forbidden string-code call in editor output: ${relative(root, file)}`)
+  for (const output of uiOutputs) {
+    for (const file of output.files) {
+      if (['.js', '.mjs', '.cjs', '.html'].includes(extname(file)) &&
+          /\b(?:eval|Function)\s*\(/.test(readFileSync(file, 'utf8'))) {
+        throw new Error(`Forbidden string-code call in ${output.name.toLowerCase()} output: ${relative(root, file)}`)
+      }
     }
   }
 
-  const productionFiles = editorFiles.filter((file) =>
-    file !== join(editorRoot, 'dev.html') && !file.startsWith(join(editorRoot, 'dev-assets') + sep)
-  )
-  const variants = [productionFiles]
-  if (existsSync(join(editorRoot, 'dev.html'))) {
-    variants.push(editorFiles.filter((file) => file !== join(editorRoot, 'index.html')))
-  }
-  for (const files of variants) {
-    const bytes = files.reduce((total, file) => total + statSync(file).size, 0)
-    if (bytes >= 10 * 1024 * 1024) {
-      throw new Error(`Editor output must be smaller than 10 MiB (got ${bytes} bytes)`)
+  for (const output of uiOutputs) {
+    const productionFiles = output.files.filter(file =>
+      file !== join(output.directory, 'dev.html') && !file.startsWith(join(output.directory, 'dev-assets') + sep)
+    )
+    const variants = [productionFiles]
+    if (existsSync(join(output.directory, 'dev.html'))) {
+      variants.push(output.files.filter(file => file !== join(output.directory, 'index.html')))
+    }
+    for (const files of variants) {
+      const bytes = files.reduce((total, file) => total + statSync(file).size, 0)
+      if (bytes >= 10 * 1024 * 1024) {
+        throw new Error(`${output.name} output must be smaller than 10 MiB (got ${bytes} bytes)`)
+      }
     }
   }
 }
@@ -165,8 +196,10 @@ async function buildPlugin() {
   const { build } = await import('esbuild')
   rmSync(join(pluginRoot, 'dist'), { recursive: true, force: true })
   rmSync(join(pluginRoot, 'editor'), { recursive: true, force: true })
+  rmSync(join(pluginRoot, 'panel'), { recursive: true, force: true })
   const worker = await build(workerOptions())
   const editor = await build(editorOptions())
+  const panel = await build(panelOptions())
   const styles = await build({
     absWorkingDir: pluginRoot,
     entryPoints: ['src/editor/styles.css'],
@@ -175,11 +208,23 @@ async function buildPlugin() {
     outfile: 'editor/styles.css',
     metafile: true
   })
+  const panelStyles = await build({
+    absWorkingDir: pluginRoot,
+    entryPoints: ['src/panel/styles.css'],
+    bundle: true,
+    write: false,
+    outfile: 'panel/styles.css',
+    metafile: true
+  })
   const bundledCss = styles.outputFiles?.find((file) => file.path.endsWith('.css'))?.text
   if (bundledCss === undefined) throw new Error('No bundled CSS emitted for src/editor/styles.css')
-  const results = [worker, editor, styles]
+  const bundledPanelCss = panelStyles.outputFiles?.find((file) => file.path.endsWith('.css'))?.text
+  if (bundledPanelCss === undefined) throw new Error('No bundled CSS emitted for src/panel/styles.css')
+  const results = [worker, editor, panel, styles, panelStyles]
   const editorEntry = editorScript(editor, 'src/editor/main.tsx')
+  const panelEntry = editorScript(panel, 'src/panel/main.tsx', 'panel')
   writeFileSync(join(pluginRoot, 'editor/index.html'), editorHtml([editorEntry], bundledCss))
+  writeFileSync(join(pluginRoot, 'panel/index.html'), editorHtml([panelEntry], bundledPanelCss))
 
   const mockEntry = 'src/editor/dev/mock-orca.ts'
   if (process.argv.includes('--dev') && existsSync(join(pluginRoot, mockEntry))) {
@@ -191,6 +236,17 @@ async function buildPlugin() {
     })
     results.push(mock)
     writeFileSync(join(pluginRoot, 'editor/dev.html'), editorHtml([editorScript(mock, mockEntry), editorEntry], bundledCss))
+    const panelMock = await build({
+      ...panelOptions(),
+      entryPoints: [mockEntry],
+      entryNames: 'dev-assets/mock-orca-[hash]',
+      assetNames: 'dev-assets/[name]-[hash]'
+    })
+    results.push(panelMock)
+    writeFileSync(join(pluginRoot, 'panel/dev.html'), editorHtml([
+      editorScript(panelMock, mockEntry, 'panel'),
+      panelEntry
+    ], bundledPanelCss))
   }
   checkOutputs()
   writeNotices(results)

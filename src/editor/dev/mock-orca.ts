@@ -1,6 +1,9 @@
 import { parseOrcadb, serializeOrcadb, type OrcadbDoc } from '../../shared/orcadb.ts'
 import { sampleConnections, fakeWorkerHandlers } from './fake-worker.ts'
 
+fakeWorkerHandlers.set('panel.workspace', () => ({ workspace: { name: 'commerce.orcadb' }, connections: sampleConnections }))
+fakeWorkerHandlers.set('panel.openWorkspace', () => null)
+
 type TextContent = { kind: 'text'; text: string }
 type MockContent = TextContent | { kind: 'bytes'; bytes: ArrayBuffer }
 type SessionValue = { raw: string; parsed: OrcadbDoc | null; error: string | null }
