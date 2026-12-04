@@ -1,11 +1,12 @@
-import { open, stat } from 'node:fs/promises'
-import { isAbsolute, relative, sep } from 'node:path'
+import { open, readFile, stat, writeFile } from 'node:fs/promises'
+import { basename, extname, isAbsolute, join, relative, sep } from 'node:path'
 import { appError } from '../../shared/protocol.ts'
 import type { ConnectionConfig } from '../../shared/model.ts'
 import { parseOrcadb } from '../../shared/orcadb.ts'
 import type { WorkerContext } from './context.ts'
 import {
   findMatchingWorkspaceFile,
+  isLocalWorkspace,
   type WorkspaceFileMatch,
   type WorkspaceFileRecord,
   type WorkspaceScanCandidate
@@ -210,6 +211,32 @@ async function readWorkspaceHistory(context: WorkerContext): Promise<WorkspaceHi
   return history
 }
 
+/** Copies a database file into a workspace root, reusing an identical file and never overwriting. */
+export async function copyIntoWorkspace(source: string, workspaceRoot: string): Promise<string> {
+  const info = await stat(source)
+  if (!info.isFile() || info.size > MAX_DOCUMENT_BYTES) throw new Error('The database workspace file cannot be copied')
+  const content = await readFile(source)
+  const ext = extname(source) || '.orcadb'
+  const stem = basename(source, ext)
+  for (let index = 1; index <= 50; index++) {
+    const target = join(workspaceRoot, index === 1 ? `${stem}${ext}` : `${stem}-${index}${ext}`)
+    try {
+      const existing = await readFile(target)
+      if (existing.equals(content)) return target
+      continue
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+    try {
+      await writeFile(target, content, { flag: 'wx' })
+      return target
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    }
+  }
+  throw new Error('No free file name for the database workspace copy')
+}
+
 async function showNoWorkspace(context: WorkerContext, signal: AbortSignal): Promise<void> {
   await context.orca.host.call('notifications.show', {
     title: 'DB Explorer',
@@ -250,16 +277,30 @@ async function openLastWorkspace(context: WorkerContext, signal: AbortSignal): P
     return
   }
 
-  if (focusedWorkspaceId) {
+  const { workspaces } = await orca.host.call('workspace.list', {}, { signal })
+
+  // Orca opens only files inside the workspace the tab belongs to ("path must be relative and
+  // inside the workspace"), so a database file from another workspace is copied next to the
+  // focused one and opened there. The copy holds connections only: passwords never live in it.
+  const focused = focusedWorkspaceId ? workspaces.find(item => item.id === focusedWorkspaceId) : undefined
+  if (focused && focused.id !== stored.workspaceId && isLocalWorkspace(focused)) {
     try {
-      await orca.host.call('editor.open', { workspaceId: focusedWorkspaceId, path: stored.path }, { signal })
+      const copied = await copyIntoWorkspace(stored.path, focused.path)
+      history.byWorkspace = limitWorkspaceRecords({
+        ...history.byWorkspace,
+        [focused.id]: { path: copied, name: basename(copied), at: Date.now() }
+      })
+      await writeWorkspaceHistory(context, history)
+      await orca.host.call('editor.open', {
+        workspaceId: focused.id,
+        path: relative(focused.path, copied)
+      }, { signal })
       return
-    } catch {
-      // Orca may reject opening an external file in the focused workspace; use the owning one.
+    } catch (error) {
+      orca.log(`Could not open the database workspace in the focused workspace: ${String(error)}`)
     }
   }
 
-  const { workspaces } = await orca.host.call('workspace.list', {}, { signal })
   const workspace = workspaces.find(item => item.id === stored.workspaceId)
   if (!workspace) {
     await showNoWorkspace(context, signal)

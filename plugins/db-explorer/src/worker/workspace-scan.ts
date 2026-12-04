@@ -33,7 +33,7 @@ function isWslPath(path: string): boolean {
     || lower.startsWith('//wsl.localhost/')
 }
 
-function isLocalWorkspace(workspace: WorkspaceScanCandidate): boolean {
+export function isLocalWorkspace(workspace: WorkspaceScanCandidate): boolean {
   return (workspace.hostId === 'local' || workspace.hostId === null) && !isWslPath(workspace.path)
 }
 

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, mkdir, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { test } from 'node:test'
 import { hostError, mockHost, mountWorker } from 'orca/testing'
 import * as worker from '../../../src/worker/index.ts'
 import { findMatchingWorkspaceFile } from '../../../src/worker/workspace-scan.ts'
+import { copyIntoWorkspace } from '../../../src/worker/handlers/workspace.ts'
 
 const document = '{"connections":[]}'
 const fingerprint = {
@@ -222,11 +223,12 @@ test('panel.workspace returns an empty workspace for missing files without expos
 test('panel.workspace rejects invalid and overlarge workspace documents with safe errors', async () => {
   const root = await temporaryDirectory()
   const file = join(root, 'bad.orcadb')
+  // Written before the worker starts: startup drops records whose file is missing.
+  await writeFile(file, '{invalid')
   const mounted = await mountWorker(worker, {
     host: mockHost({ storage: { lastWorkspace: { workspaceId: 'local-1', path: file, name: 'bad.orcadb', at: 123 } } })
   })
   try {
-    await writeFile(file, '{invalid')
     const invalid = await mounted.request('panel.workspace' as never, {} as never) as { workspace: unknown; error?: string }
     assert.equal(invalid.workspace, null)
     assert.match(invalid.error ?? '', /invalid json/i)
@@ -386,7 +388,7 @@ test('open-last migrates an old global record into the per-workspace map', async
   }
 })
 
-test('open-last tries the focused workspace first and switches only after refusal', async () => {
+test('open-last falls back to the owning workspace when the focused copy cannot be opened', async () => {
   const root = await temporaryDirectory()
   const file = join(root, 'recent.orcadb')
   await writeFile(file, document)
@@ -413,7 +415,7 @@ test('open-last tries the focused workspace first and switches only after refusa
   try {
     await mounted.command('open-last')
     assert.deepEqual(mounted.host.callsOf('editor.open'), [
-      { workspaceId: 'focused', path: file },
+      { workspaceId: 'focused', path: 'recent.orcadb' },
       { workspaceId: 'source', path: file },
       { workspaceId: 'source', path: 'recent.orcadb' }
     ])
@@ -450,7 +452,6 @@ test('open-last retries with a workspace-relative path in the source workspace',
   try {
     await mounted.command('open-last')
     assert.deepEqual(mounted.host.callsOf('editor.open'), [
-      { workspaceId: 'focused', path: file },
       { workspaceId: 'source', path: file },
       { workspaceId: 'source', path: join('nested', 'recent.orcadb') }
     ])
@@ -460,7 +461,7 @@ test('open-last retries with a workspace-relative path in the source workspace',
   }
 })
 
-test('open-last propagates source workspace.open failures after the focused attempt is refused', async () => {
+test('open-last propagates source workspace.open failures when the focused workspace is unknown', async () => {
   const root = await temporaryDirectory()
   const file = join(root, 'recent.orcadb')
   await writeFile(file, document)
@@ -483,7 +484,7 @@ test('open-last propagates source workspace.open failures after the focused atte
       (error as { code?: string }).code === 'unavailable'
     )
     assert.deepEqual(mounted.host.callsOf('workspace.open'), [{ workspaceId: 'source' }])
-    assert.deepEqual(mounted.host.callsOf('editor.open'), [{ workspaceId: 'focused', path: file }])
+    assert.deepEqual(mounted.host.callsOf('editor.open'), [])
   } finally {
     await mounted.deactivate()
     await rm(root, { recursive: true, force: true })
@@ -571,6 +572,68 @@ test('workspace.changed updates the tooltip for the newly focused workspace', as
     })
   } finally {
     await mounted.deactivate()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('copyIntoWorkspace reuses an identical file, never overwrites, and picks a free name', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dbx-copy-'))
+  try {
+    const sourceDir = join(root, 'other')
+    const target = join(root, 'here')
+    await mkdir(sourceDir)
+    await mkdir(target)
+    const source = join(sourceDir, 'demo.orcadb')
+    await writeFile(source, 'connections-v1')
+
+    const first = await copyIntoWorkspace(source, target)
+    assert.equal(first, join(target, 'demo.orcadb'))
+    assert.equal(await readFile(first, 'utf8'), 'connections-v1')
+    assert.equal(await copyIntoWorkspace(source, target), first)
+
+    await writeFile(first, 'edited here')
+    const second = await copyIntoWorkspace(source, target)
+    assert.equal(second, join(target, 'demo-2.orcadb'))
+    assert.equal(await readFile(first, 'utf8'), 'edited here')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('open-last copies the file into the focused local workspace and opens it there', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dbx-open-here-'))
+  try {
+    const owner = join(root, 'owner')
+    const here = join(root, 'here')
+    await mkdir(owner)
+    await mkdir(here)
+    const file = join(owner, 'demo.orcadb')
+    await writeFile(file, document)
+    const mounted = await mountWorker(worker, {
+      host: mockHost({
+        storage: { lastWorkspace: { workspaceId: 'owner', path: file, name: 'demo.orcadb', at: 1 } },
+        results: {
+          'workspace.readContext': { workspaceId: 'here', branch: 'main', displayName: 'here', terminals: [] },
+          'workspace.list': {
+            workspaces: [
+              { id: 'owner', kind: 'folder', name: 'Owner', branch: null, path: owner, hostId: 'local' },
+              { id: 'here', kind: 'folder', name: 'Here', branch: null, path: here, hostId: 'local' }
+            ],
+            truncated: false
+          },
+          'editor.open': { opened: true }
+        }
+      })
+    })
+    try {
+      await mounted.command('open-last')
+      assert.deepEqual(mounted.host.callsOf('workspace.open'), [])
+      assert.deepEqual(mounted.host.callsOf('editor.open'), [{ workspaceId: 'here', path: 'demo.orcadb' }])
+      assert.equal(await readFile(join(here, 'demo.orcadb'), 'utf8'), document)
+    } finally {
+      await mounted.deactivate()
+    }
+  } finally {
     await rm(root, { recursive: true, force: true })
   }
 })
