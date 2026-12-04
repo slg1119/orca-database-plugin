@@ -5,7 +5,7 @@
   "name": "DB Explorer",
   "version": "1.4.0",
   "execution": "trusted-worker",
-  "description": "Browse and query PostgreSQL, MySQL, Oracle, SQL Server, ClickHouse and SQLite databases in an Orca tab or quick sidebar panel.",
+  "description": "Browse and query PostgreSQL, MySQL, Oracle, SQL Server, ClickHouse, SQLite, Redis and MongoDB in an Orca tab or quick sidebar panel.",
   "author": {
     "name": "slg1119",
     "url": "https://github.com/slg1119"

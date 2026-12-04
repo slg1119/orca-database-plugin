@@ -3,7 +3,8 @@ import type { Cell, Column, ConnectionConfig, SchemaInfo } from '../../shared/mo
 import type { QueryHistoryEntry } from '../console/logic.ts'
 import type { TreeNode, TreeState } from '../explorer/tree-model.ts'
 import { mergeQueryHistory, type ActivityId } from './logic.ts'
-import { activeTabId, newConsole, tabs, type TabState } from '../store/tabs.ts'
+import { activeTabId, newConsole, newNoSqlConsole, tabs, type TabState } from '../store/tabs.ts'
+import { doc } from '../store/doc.ts'
 
 export type ActiveConsoleTools = {
   conn: ConnectionConfig
@@ -27,6 +28,7 @@ export type GridInspectorSelection = {
   columnIndex: number | null
   columns: Column[]
   row?: Cell[]
+  documentJson?: string | null
 }
 
 export const activeConsoleTools = signal<ActiveConsoleTools | null>(null)
@@ -37,6 +39,7 @@ export const gridInspectorSelection = signal<GridInspectorSelection | null>(null
 export const activeCursor = signal<{ tabId: string; line: number; column: number } | null>(null)
 export const activeResultStatus = signal<{ tabId: string; rowCount: number | null; elapsedMs: number | null }>({ tabId: '', rowCount: null, elapsedMs: null })
 export const historyInsertRequest = signal<{ consoleId: string; sql: string; nonce: number } | null>(null)
+export const noSqlHistoryInsertRequest = signal<{ consoleId: string; statement: string; nonce: number } | null>(null)
 export const queryHistoryByConnection = signal<Record<string, QueryHistoryEntry[]>>({})
 export const inspectorOpenByTab = signal<Record<string, boolean>>({})
 
@@ -63,6 +66,16 @@ export function selectConsoleForConnection(connId: string): Extract<TabState, { 
 }
 
 export function openHistoryQuery(connId: string, sql: string): void {
+  const conn = doc.value.connections.find(item => item.id === connId)
+  if (conn?.driver === 'redis' || conn?.driver === 'mongodb') {
+    const existing = tabs.value.find((tab): tab is Extract<TabState, { kind: 'nosql-console' }> => tab.kind === 'nosql-console' && tab.connId === connId)
+    const tab = existing ?? newNoSqlConsole(connId)
+    activeTabId.value = tab.id
+    noSqlHistoryInsertRequest.value = { consoleId: tab.consoleId, statement: sql, nonce: Date.now() }
+    activeActivity.value = 'database'
+    sidebarExpanded.value = true
+    return
+  }
   const consoleTab = selectConsoleForConnection(connId)
   historyInsertRequest.value = { consoleId: consoleTab.consoleId, sql, nonce: Date.now() }
   activeActivity.value = 'database'

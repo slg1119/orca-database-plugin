@@ -86,6 +86,26 @@ test('serialization strips credential-like keys from connections, ssh and tls bu
   assert.deepEqual(parseOrcadb(JSON.stringify(saved)), { ok: true, doc: saved })
 })
 
+test('MongoDB URIs keep credentials out of parsed and serialized workspace settings', () => {
+  const input = JSON.stringify({
+    format: 1,
+    connections: [{
+      id: 'mongo-safe', name: 'MongoDB', driver: 'mongodb', host: 'cluster.example', port: 27017,
+      mongodb: { connectionString: 'mongodb+srv://ada:p%40ss@cluster.example/app?retryWrites=true', authSource: 'admin' }
+    }, {
+      id: 'redis-safe', name: 'Redis', driver: 'redis', host: 'localhost', port: 6379, redis: { databaseIndex: 3 }
+    }]
+  })
+  const parsed = parseOrcadb(input)
+  assert.ok(parsed.ok)
+  if (!parsed.ok) return
+  assert.equal(parsed.doc.connections[0]?.mongodb?.connectionString, 'mongodb+srv://cluster.example/app?retryWrites=true')
+  const serialized = serializeOrcadb(parsed.doc)
+  assert.doesNotMatch(serialized, /ada|p%40ss/)
+  assert.match(serialized, /"databaseIndex": 3/)
+  assert.equal(parseOrcadb(serialized).ok, true)
+})
+
 const invalid: [string, RegExp][] = [
   ['{', /JSON/i], ['null', /object/i], ['[]', /object/i],
   ['{}', /format.*1/], ['{"format":2,"connections":[]}', /format.*1/],

@@ -1,10 +1,11 @@
 import type { ConnectionConfig } from './model.ts'
+import { sanitizeMongoUri } from './nosql/mongodb-uri.ts'
 
 export type OrcadbDoc = { format: 1; connections: ConnectionConfig[]; [extra: string]: unknown }
 export type ParseResult = { ok: true; doc: OrcadbDoc } | { ok: false; error: string }
 
 const connectionKeys = ['id', 'name', 'driver', 'file', 'host', 'port', 'database', 'oracle', 'connectString',
-  'color', 'readOnly', 'tls', 'ssh', 'schemas']
+  'color', 'readOnly', 'tls', 'ssh', 'schemas', 'redis', 'mongodb']
 const docKeys = ['format', 'connections']
 const credentialKeys = new Set(['password', 'passwd', 'pwd', 'passphrase', 'secret', 'token', 'privatekey'])
 
@@ -12,7 +13,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-const KNOWN_DRIVERS = new Set(['postgres', 'mysql', 'oracle', 'sqlite', 'sqlserver', 'clickhouse'])
+const KNOWN_DRIVERS = new Set(['postgres', 'mysql', 'oracle', 'sqlite', 'sqlserver', 'clickhouse', 'redis', 'mongodb'])
 /** Where connections for drivers this version does not know wait until the document is saved. */
 const UNSUPPORTED_KEY = '__unsupportedConnections'
 
@@ -60,6 +61,13 @@ export function parseOrcadb(text: string): ParseResult {
       if (typeof connection.host !== 'string') return fail(`${path}.host must be a string`)
       if (!Number.isInteger(connection.port)) return fail(`${path}.port must be an integer`)
     }
+    if (connection.driver === 'mongodb' && isObject(connection.mongodb) && typeof connection.mongodb.connectionString === 'string') {
+      try {
+        connection.mongodb.connectionString = sanitizeMongoUri(connection.mongodb.connectionString).connectionString
+      } catch (error) {
+        return fail(`${path}.mongodb.connectionString is invalid: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
   }
   const doc = { ...value, connections: known } as OrcadbDoc
   delete doc[UNSUPPORTED_KEY]
@@ -81,10 +89,13 @@ function withoutCredentialKeys(value: Record<string, unknown>): Record<string, u
 export function serializeOrcadb(doc: OrcadbDoc): string {
   const connections = doc.connections.map(connection => {
     const ordered = orderKeys(withoutCredentialKeys(connection), connectionKeys)
-    for (const [key, keys] of [['oracle', ['sid']], ['tls', ['mode']], ['ssh', ['host', 'port']]] as const) {
+    for (const [key, keys] of [['oracle', ['sid']], ['tls', ['mode']], ['ssh', ['host', 'port']], ['redis', ['databaseIndex']], ['mongodb', ['connectionString', 'authSource']]] as const) {
       const nested = ordered[key]
       if (isObject(nested)) {
-        const safe = key === 'tls' || key === 'ssh' ? withoutCredentialKeys(nested) : nested
+        let safe = key === 'tls' || key === 'ssh' || key === 'mongodb' ? withoutCredentialKeys(nested) : nested
+        if (key === 'mongodb' && typeof safe.connectionString === 'string') {
+          safe = { ...safe, connectionString: sanitizeMongoUri(safe.connectionString).connectionString }
+        }
         ordered[key] = orderKeys(safe, keys)
       }
     }

@@ -1,5 +1,6 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { ConnectionConfig } from '../shared/model.ts'
+import type { SqlDriverId } from '../shared/model.ts'
 import type { JobState, StatementResult } from '../shared/protocol.ts'
 import { appError, LIMITS, parseAppError } from '../shared/protocol.ts'
 import { classify, isDangerous, splitStatements, unlocksWrites } from '../shared/sql/index.ts'
@@ -60,7 +61,11 @@ export class JobRunner {
     if (!Number.isInteger(input.maxRows) || input.maxRows < 1 || input.maxRows > LIMITS.fetchAllRows) {
       throw appError('invalid', 'maxRows must be a positive integer no greater than 100000')
     }
-    const statements = splitStatements(input.sql, input.conn.driver)
+    if (input.conn.driver === 'redis' || input.conn.driver === 'mongodb') {
+      throw appError('invalid', 'SQL consoles require a SQL database connection')
+    }
+    const dialect: SqlDriverId = input.conn.driver
+    const statements = splitStatements(input.sql, dialect)
     if (statements.length > MAX_STATEMENTS_PER_JOB) {
       throw appError('invalid', 'Scripts are limited to 500 statements per query')
     }
@@ -68,15 +73,15 @@ export class JobRunner {
     if (active) throw appError('conflict', `Console ${input.consoleId} already has a running query`)
     if (input.conn.readOnly) {
       for (const statement of statements) {
-        const kind = classify(statement.text, input.conn.driver)
-        if (!['read', 'session', 'transaction'].includes(kind) || unlocksWrites(statement.text, input.conn.driver)) {
+        const kind = classify(statement.text, dialect)
+        if (!['read', 'session', 'transaction'].includes(kind) || unlocksWrites(statement.text, dialect)) {
           throw appError('read_only', `${kind} statement blocked: ${statement.text.slice(0, 200)}`)
         }
       }
     }
     if (!input.confirmed) {
       const reasons = statements.flatMap((statement, index) => {
-        const reason = isDangerous(statement.text, input.conn.driver)
+        const reason = isDangerous(statement.text, dialect)
         return reason ? [`${index + 1}: ${reason}`] : []
       })
       if (reasons.length) throw appError('confirm_required', reasons.join('; '))

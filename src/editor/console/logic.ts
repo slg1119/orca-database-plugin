@@ -65,7 +65,7 @@ export function reduceJobState(previous: JobState | null, incoming: JobState): J
   }
 }
 
-export type QueryHistoryEntry = { sql: string; at: string; elapsedMs: number; ok: boolean }
+export type QueryHistoryEntry = { sql: string; at: string; elapsedMs: number; ok: boolean; driver?: import('../../shared/model.ts').DriverId }
 export type QueryConfirmationOptions = {
   title: string
   message: string

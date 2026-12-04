@@ -1,15 +1,17 @@
 import type { Driver, DriverModule } from './driver.ts'
-import type { DriverId } from '../../shared/model.ts'
+import type { ConnectionConfig, DriverId, SqlDriverId } from '../../shared/model.ts'
+import type { ResolvedTarget } from './driver.ts'
+import type { NoSqlDriver, NoSqlDriverId } from '../nosql/driver.ts'
 
 const cache = new Map<DriverId, Promise<Driver>>()
-const testDrivers = new Map<DriverId, Driver>()
+const testDrivers = new Map<SqlDriverId, Driver>()
 
-export function registerDriverForTests(id: DriverId, driver: Driver): void {
+export function registerDriverForTests(id: SqlDriverId, driver: Driver): void {
   testDrivers.set(id, driver)
   cache.delete(id)
 }
 
-export async function loadDriver(id: DriverId): Promise<Driver> {
+export async function loadDriver(id: SqlDriverId): Promise<Driver> {
   const testDriver = testDrivers.get(id)
   if (testDriver) return testDriver
   const cached = cache.get(id)
@@ -37,4 +39,23 @@ export async function loadDriver(id: DriverId): Promise<Driver> {
     cache.delete(id)
     throw error
   }
+}
+
+export async function loadNoSqlDriver(id: NoSqlDriverId): Promise<NoSqlDriver> {
+  switch (id) {
+    case 'redis': {
+      const module = await import('../nosql/redis-driver.ts')
+      return { id, open: module.openRedis, describeError: module.describeRedisError }
+    }
+    case 'mongodb': {
+      const module = await import('../nosql/mongodb-driver.ts')
+      return { id, open: module.openMongo, describeError: module.describeMongoError }
+    }
+  }
+}
+
+export async function openNoSqlConnection(conn: ConnectionConfig, target: ResolvedTarget) {
+  if (conn.driver !== 'redis' && conn.driver !== 'mongodb') throw new Error('Connection is not a NoSQL driver')
+  const driver = await loadNoSqlDriver(conn.driver)
+  return { driver, connection: await driver.open(target, conn) }
 }
