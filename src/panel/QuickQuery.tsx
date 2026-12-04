@@ -60,38 +60,42 @@ export function QuickQuery(props: { conn: ConnectionConfig; services: EditorServ
     setJob(previous => reduceJobState(previous, incoming))
   }, [])
 
+  const mountedRef = useRef(true)
+  /** Opening the panel never asks for a password; `interactive` is for the Connect button. */
+  const openConsole = useCallback(async (interactive: boolean) => {
+    const call = <T,>(run: () => Promise<T>) => interactive ? services.withPassword(conn, run) : run()
+    try {
+      const opened = await call(() => services.request('console.open', { conn, consoleId }))
+      if (!mountedRef.current) return
+      setSchema(opened.currentSchema)
+      const answer = await call(() => services.request('meta.completion', { conn }))
+      if (!mountedRef.current) return
+      setCompletion(answer.schemas)
+      setError(null)
+    } catch (cause) {
+      if (mountedRef.current) {
+        const parsed = parseAppError(cause)
+        setError({ code: parsed.code, message: parsed.message, sql: '' })
+      }
+    } finally {
+      if (mountedRef.current) setReady(true)
+    }
+  }, [conn, consoleId, services])
+
   useEffect(() => {
     const theme = orca.on('theme', ({ colorScheme: next }) => setColorScheme(next))
-    let mounted = true
+    mountedRef.current = true
     const unsubscribe = services.onEvent('query.update', applyJobUpdate)
-    const openConsole = async () => {
-      try {
-        const opened = await services.withPassword(conn, () => services.request('console.open', { conn, consoleId }))
-        if (!mounted) return
-        setSchema(opened.currentSchema)
-        const answer = await services.withPassword(conn, () => services.request('meta.completion', { conn }))
-        if (!mounted) return
-        setCompletion(answer.schemas)
-        setError(null)
-      } catch (cause) {
-        if (mounted) {
-          const parsed = parseAppError(cause)
-          setError({ code: parsed.code, message: parsed.message, sql: '' })
-        }
-      } finally {
-        if (mounted) setReady(true)
-      }
-    }
-    void openConsole()
+    void openConsole(false)
     return () => {
-      mounted = false
+      mountedRef.current = false
       theme.dispose()
       unsubscribe()
       if (polling.current !== null) clearInterval(polling.current)
       if (activeJob.current) void services.request('query.cancel', { jobId: activeJob.current }).catch(() => undefined)
       void services.request('console.close', { consoleId }).catch(() => undefined)
     }
-  }, [conn, consoleId, services, applyJobUpdate])
+  }, [conn, consoleId, services, applyJobUpdate, openConsole])
 
   useEffect(() => {
     if (!job) return
@@ -262,7 +266,10 @@ export function QuickQuery(props: { conn: ConnectionConfig; services: EditorServ
           : '')}</span>
       </header>
       {job?.sessionReset && <p class="dbx-panel-query-message is-warning">The database session was reopened; session state was reset.</p>}
-      {(error || statementError?.kind === 'error') && <p class="dbx-panel-query-message is-error" role="alert">
+      {error?.code === 'needs_password' ? <p class="dbx-panel-query-message">
+        Enter this connection's password to connect.{' '}
+        <button type="button" class="primary" onClick={() => void openConsole(true)}>Connect</button>
+      </p> : (error || statementError?.kind === 'error') && <p class="dbx-panel-query-message is-error" role="alert">
         {error ? `${error.code}: ${error.message}` : statementError?.kind === 'error' ? `${statementError.code}: ${statementError.message}` : ''}
       </p>}
       <div class="dbx-panel-result-area">

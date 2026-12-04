@@ -23877,38 +23877,40 @@ function QuickQuery(props) {
     if (activeJob.current !== incoming.jobId) return;
     setJob((previous) => reduceJobState(previous, incoming));
   }, []);
+  const mountedRef = T2(true);
+  const openConsole = b(async (interactive) => {
+    const call = (run2) => interactive ? services.withPassword(conn, run2) : run2();
+    try {
+      const opened = await call(() => services.request("console.open", { conn, consoleId }));
+      if (!mountedRef.current) return;
+      setSchema(opened.currentSchema);
+      const answer = await call(() => services.request("meta.completion", { conn }));
+      if (!mountedRef.current) return;
+      setCompletion(answer.schemas);
+      setError(null);
+    } catch (cause) {
+      if (mountedRef.current) {
+        const parsed = parseAppError(cause);
+        setError({ code: parsed.code, message: parsed.message, sql: "" });
+      }
+    } finally {
+      if (mountedRef.current) setReady(true);
+    }
+  }, [conn, consoleId, services]);
   A2(() => {
     const theme2 = orca.on("theme", ({ colorScheme: next }) => setColorScheme(next));
-    let mounted = true;
+    mountedRef.current = true;
     const unsubscribe = services.onEvent("query.update", applyJobUpdate);
-    const openConsole = async () => {
-      try {
-        const opened = await services.withPassword(conn, () => services.request("console.open", { conn, consoleId }));
-        if (!mounted) return;
-        setSchema(opened.currentSchema);
-        const answer = await services.withPassword(conn, () => services.request("meta.completion", { conn }));
-        if (!mounted) return;
-        setCompletion(answer.schemas);
-        setError(null);
-      } catch (cause) {
-        if (mounted) {
-          const parsed = parseAppError(cause);
-          setError({ code: parsed.code, message: parsed.message, sql: "" });
-        }
-      } finally {
-        if (mounted) setReady(true);
-      }
-    };
-    void openConsole();
+    void openConsole(false);
     return () => {
-      mounted = false;
+      mountedRef.current = false;
       theme2.dispose();
       unsubscribe();
       if (polling.current !== null) clearInterval(polling.current);
       if (activeJob.current) void services.request("query.cancel", { jobId: activeJob.current }).catch(() => void 0);
       void services.request("console.close", { consoleId }).catch(() => void 0);
     };
-  }, [conn, consoleId, services, applyJobUpdate]);
+  }, [conn, consoleId, services, applyJobUpdate, openConsole]);
   A2(() => {
     if (!job) return;
     const failure = job.statements.find((statement) => statement.outcome?.kind === "error");
@@ -24068,7 +24070,11 @@ function QuickQuery(props) {
         /* @__PURE__ */ a3("span", { children: progress || (job?.statements.length && job.statements.length > 1 ? `${job.statements.length} statements \xB7 last rows result` : "") })
       ] }),
       job?.sessionReset && /* @__PURE__ */ a3("p", { class: "dbx-panel-query-message is-warning", children: "The database session was reopened; session state was reset." }),
-      (error || statementError?.kind === "error") && /* @__PURE__ */ a3("p", { class: "dbx-panel-query-message is-error", role: "alert", children: error ? `${error.code}: ${error.message}` : statementError?.kind === "error" ? `${statementError.code}: ${statementError.message}` : "" }),
+      error?.code === "needs_password" ? /* @__PURE__ */ a3("p", { class: "dbx-panel-query-message", children: [
+        "Enter this connection's password to connect.",
+        " ",
+        /* @__PURE__ */ a3("button", { type: "button", class: "primary", onClick: () => void openConsole(true), children: "Connect" })
+      ] }) : (error || statementError?.kind === "error") && /* @__PURE__ */ a3("p", { class: "dbx-panel-query-message is-error", role: "alert", children: error ? `${error.code}: ${error.message}` : statementError?.kind === "error" ? `${statementError.code}: ${statementError.message}` : "" }),
       /* @__PURE__ */ a3("div", { class: "dbx-panel-result-area", children: result && source ? /* @__PURE__ */ a3(
         Grid,
         {
