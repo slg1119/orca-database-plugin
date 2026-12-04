@@ -16,7 +16,8 @@ import type {
   SecretsProtection,
   SortSpec,
   TableFilter,
-  TableSort
+  // Aliased: inside `declare module 'orca'` the bare name would resolve to Orca's own TableSort.
+  TableSort as DbTableSort
 } from './model.ts'
 
 // ---------------------------------------------------------------------------------------------
@@ -159,7 +160,7 @@ declare module 'orca' {
     'result.release': { input: { resultId: string }; output: null }
 
     'table.page': {
-      input: Conn & { schema: string; table: string; offset: number; limit: number; sort?: TableSort; filter?: TableFilter }
+      input: Conn & { schema: string; table: string; offset: number; limit: number; sort?: DbTableSort; filter?: TableFilter }
       output: { columns: Column[]; rows: Cell[][]; hasMore: boolean }
     }
     'table.count': {
@@ -171,7 +172,7 @@ declare module 'orca' {
         schema: string
         table: string
         /** Primary-key column -> value of the row, or `{ offset }` with the tab's sort and filter. */
-        key: { pk: Record<string, string | number | null> } | { offset: number; sort?: TableSort; filter?: TableFilter }
+        key: { pk: Record<string, string | number | null> } | { offset: number; sort?: DbTableSort; filter?: TableFilter }
         column: string
       }
       output: ValueAnswer
@@ -180,7 +181,7 @@ declare module 'orca' {
     'export.start': {
       input: {
         source: ExportSource
-        sort?: SortSpec | TableSort
+        sort?: SortSpec | DbTableSort
         filter?: FilterSpec | TableFilter
         format: ExportFormat
         tableName?: string
