@@ -39,6 +39,7 @@ type Props = {
   onFilterChange(next: GridFilterState): void
   services: EditorServices
   toolbar?: ComponentChildren
+  rowCountLabel?: (count: number) => string
   onExport?(format: ExportFormat): void
 }
 
@@ -456,7 +457,7 @@ export function Grid(props: Props): JSX.Element {
       {props.toolbar}
       <span class="dbx-grid-row-count">{pageState.total === null
         ? pageState.hasMore ? `${loadedEnd}+ rows` : formatRowCount(loadedEnd)
-        : formatRowCount(pageState.total)}</span>
+        : props.rowCountLabel?.(pageState.total) ?? formatRowCount(pageState.total)}</span>
     </div>
     {pageState.error && <div class="dbx-grid-error" role="alert">{pageState.error}<button type="button" onClick={() => void requestPage(Math.floor(startRow / LIMITS.pageRows))}>Retry</button></div>}
     <div class="dbx-grid-body-row">
