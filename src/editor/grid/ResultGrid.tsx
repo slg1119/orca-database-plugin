@@ -8,6 +8,7 @@ import type { ExportReadyState } from '../export/runExport.ts'
 import { Grid } from './Grid.tsx'
 import { formatRowCount } from '../row-count.ts'
 import type { GridFilterState, GridPage, GridSortState, GridSource } from './types.ts'
+import type { GridInspectorSelection } from '../shell/state.ts'
 
 export function ResultGrid(props: {
   resultId: string
@@ -16,6 +17,9 @@ export function ResultGrid(props: {
   truncated: boolean
   onFetchAll?(): void
   services: EditorServices
+  tabId: string
+  isActive: boolean
+  onSelectionChange(selection: Omit<GridInspectorSelection, 'tabId'>): void
 }): JSX.Element {
   const [sort, setSort] = useState<GridSortState>([])
   const [filter, setFilter] = useState<GridFilterState>({ columns: {}, search: '' })
@@ -86,5 +90,5 @@ export function ResultGrid(props: {
     }}>Save…</button>}
   </>
 
-  return <Grid source={source} sort={sort} onSortChange={setSort} filter={filter} onFilterChange={setFilter} services={props.services} toolbar={toolbar} rowCountLabel={props.truncated ? count => `${count.toLocaleString()} of ${props.rowCount.toLocaleString()}+ rows (truncated)` : undefined} onExport={exportResult} />
+  return <Grid source={source} sort={sort} onSortChange={setSort} filter={filter} onFilterChange={setFilter} services={props.services} toolbar={toolbar} rowCountLabel={props.truncated ? count => `${count.toLocaleString()} of ${props.rowCount.toLocaleString()}+ rows (truncated)` : undefined} onExport={exportResult} onSelectionChange={props.isActive ? props.onSelectionChange : undefined} />
 }
