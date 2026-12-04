@@ -73,6 +73,18 @@
   background: var(--dbx-accent);
 }
 
+.dbx-console-actions > button:first-child:hover:not(:disabled) {
+  filter: brightness(.94);
+}
+
+.dbx-console-actions > button:first-child:disabled {
+  color: var(--dbx-muted);
+  border-color: var(--dbx-line);
+  background: var(--dbx-surface-soft);
+  cursor: not-allowed;
+  opacity: 1;
+}
+
 .dbx-console-options label {
   display: inline-flex;
   align-items: center;
