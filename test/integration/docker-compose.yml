@@ -1,0 +1,54 @@
+# Databases for `npm run test:it` (spec §12). Project name: dbx-it (npm run it:up / it:down).
+# Fixed high ports so they never collide with databases already running on this machine.
+services:
+  postgres:
+    image: postgres:16.1
+    environment:
+      POSTGRES_USER: dbx
+      POSTGRES_PASSWORD: dbx
+      POSTGRES_DB: dbx
+    command: ["postgres", "-c", "max_connections=200"]
+    ports: ["55432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dbx -d dbx"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: dbxroot
+      MYSQL_DATABASE: dbx
+      MYSQL_USER: dbx
+      MYSQL_PASSWORD: dbx
+    ports: ["53306:3306"]
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -udbx -pdbx --silent"]
+      interval: 2s
+      timeout: 3s
+      retries: 90
+
+  oracle:
+    image: gvenzl/oracle-free:23-slim
+    environment:
+      ORACLE_PASSWORD: dbxsys
+      APP_USER: dbx
+      APP_USER_PASSWORD: dbx
+    ports: ["51521:1521"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 5s
+      timeout: 5s
+      retries: 120
+
+  ssh:
+    image: linuxserver/openssh-server:latest
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      USER_NAME: dbx
+      USER_PASSWORD: dbx
+      PASSWORD_ACCESS: "true"
+      DOCKER_MODS: linuxserver/mods:openssh-server-ssh-tunnel
+    ports: ["52222:2222"]
