@@ -20,7 +20,10 @@ export function handleCloseTabShortcut(
   isMacOS = isMacOSPlatform(),
 ): boolean {
   const hasMod = isMacOS ? event.metaKey : event.ctrlKey
-  if (event.key.toLowerCase() !== 'w' || !hasMod || event.shiftKey || event.altKey || !activeInnerTabId) return false
+  // Orca's main process takes Mod+W in plugin frames and closes the whole Orca tab before the page
+  // sees it, so the inner tab closes on Mod+Shift+W (unbound in Orca). Mod+W stays handled for hosts
+  // that pass it through.
+  if (event.key.toLowerCase() !== 'w' || !hasMod || event.altKey || !activeInnerTabId) return false
 
   event.preventDefault()
   event.stopImmediatePropagation()

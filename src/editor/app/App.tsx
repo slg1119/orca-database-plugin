@@ -76,7 +76,7 @@ export function App() {
               <button type="button" id={`tab-${tab.id}`} role="tab" aria-controls={`panel-${tab.id}`} aria-selected={activeTabId.value === tab.id} onClick={() => { activeTabId.value = tab.id }} title={tab.title}>
                 <span class="tab-kind">{tab.kind === 'console' ? '›_' : tab.kind === 'table' ? '▦' : tab.kind === 'ddl' ? '{ }' : '⚙'}</span>{tab.title}
               </button>
-              <button class="tab-close" type="button" aria-label={`Close ${tab.title}`} onClick={event => { event.stopPropagation(); closeAndFocus(tab.id) }}>×</button>
+              <button class="tab-close" type="button" aria-label={`Close ${tab.title}`} title={isMacOSPlatform() ? 'Close tab (⇧⌘W)' : 'Close tab (Ctrl+Shift+W)'} onClick={event => { event.stopPropagation(); closeAndFocus(tab.id) }}>×</button>
             </div>)}
           </div>
           {connections.length > 0 && <button id="tab-add" class="icon-button tab-add" type="button" aria-label="Add connection" title="Add connection" onClick={addConnection} disabled={readOnlyDoc.value}>＋</button>}
