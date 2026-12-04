@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import mysql from '../../src/worker/drivers/mysql.ts'
 import type { ExecOutcome, ResolvedTarget, Session, TableQuery } from '../../src/worker/drivers/driver.ts'
 import type { ColumnFilter } from '../../src/shared/model.ts'
+import { toTableQuery } from '../../src/worker/handlers/table.ts'
 
 const database = process.env.MYSQL_DB ?? 'dbx'
 const target: ResolvedTarget = {
@@ -216,6 +217,28 @@ describe('MySQL 8.4 integration', { skip: process.env.DB_IT !== '1' }, () => {
     for (const [column, filter, expected] of cases) await check({ ...base, filters: [{ column, filter }] }, expected)
     await check({ ...base, search: '한글', where: 'id = 1 OR id = 2' }, [1])
     await check({ ...base, where: 'id > 1', sort: [{ column: 'id', dir: 'desc' }] }, [3], 1, 1, 3)
+  })
+
+  test('pages primary keys in stable order across an update without a user sort', async () => {
+    const orderTable = 'dbx_mysql_page_order'
+    await run(`CREATE TABLE ${qualified(orderTable)} (id INT PRIMARY KEY, note VARCHAR(40))`)
+    try {
+      await run(`INSERT INTO ${qualified(orderTable)} VALUES (30, 'thirty'), (10, 'ten'), (20, 'twenty')`)
+      await run(`UPDATE ${qualified(orderTable)} SET note = 'updated' WHERE id = 10`)
+      const detail = await mysql.introspect.columns(session, { schema: database, table: orderTable })
+      const query = toTableQuery(database, orderTable, detail.columns, undefined, undefined, detail.indexes)
+      assert.deepEqual(query.sort, [{ column: 'id', dir: 'asc' }])
+
+      const ids: number[] = []
+      for (let offset = 0; offset < 3; offset++) {
+        const page = mysql.pageSql({ ...query, offset, limit: 1 })
+        ids.push(Number(rows(await run(page.sql, page.params, 1)).rows[0]?.[0]))
+      }
+      assert.deepEqual(ids, [10, 20, 30])
+      assert.equal(new Set(ids).size, ids.length)
+    } finally {
+      await run(`DROP TABLE ${qualified(orderTable)}`)
+    }
   })
 
   test('cancels SLEEP in under two seconds and keeps the session usable', { timeout: 5000 }, async () => {

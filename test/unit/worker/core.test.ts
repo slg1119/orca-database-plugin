@@ -204,8 +204,15 @@ test('table paging maps sort and filters by column name, and count falls back to
     } as never) as { rows: unknown[][]; hasMore: boolean }
     assert.deepEqual(page.rows, [[1, 'one']])
     assert.equal(page.hasMore, true)
-    assert.deepEqual(driver.pageQueries[0]?.sort, [{ column: 'label', dir: 'desc' }])
+    assert.deepEqual(driver.pageQueries[0]?.sort, [
+      { column: 'label', dir: 'desc' },
+      { column: 'id', dir: 'asc' }
+    ])
     assert.deepEqual(driver.pageQueries[0]?.filters, [{ column: 'label', filter: { op: 'eq', value: 'one' } }])
+    assert.deepEqual(await mounted.request('table.cell', {
+      conn: fakeConnection, schema: 'public', table: 'users', key: { offset: 0 }, column: 'label'
+    }), { value: 'one', kind: 'text' })
+    assert.deepEqual(driver.pageQueries[1]?.sort, [{ column: 'id', dir: 'asc' }])
     assert.deepEqual(await mounted.request('table.count', { conn: fakeConnection, schema: 'public', table: 'users' }), { count: 87, exact: false })
   } finally {
     await finish(mounted)
@@ -296,7 +303,10 @@ test('table exports stop paging when the output budget is reached', async () => 
     assert.ok(started.rows < 100_000)
     assert.ok(driver.pageQueries.length < 100)
     assert.ok(driver.pageQueries.every(query => query.limit <= 1_000))
-    assert.deepEqual(driver.pageQueries[0]?.sort, [{ column: 'label', dir: 'desc' }])
+    assert.deepEqual(driver.pageQueries[0]?.sort, [
+      { column: 'label', dir: 'desc' },
+      { column: 'id', dir: 'asc' }
+    ])
     assert.deepEqual(driver.pageQueries[0]?.filters, [{ column: 'label', filter: { op: 'gt', value: '0' } }])
   } finally {
     await finish(mounted)

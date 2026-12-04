@@ -1,4 +1,4 @@
-import type { Cell, ColumnFilter, TableFilter, TableSort } from '../../shared/model.ts'
+import type { Cell, ColumnFilter, IndexInfo, TableFilter, TableSort } from '../../shared/model.ts'
 import { fullValue, toCell } from '../../shared/format.ts'
 import { parseColumnFilter } from '../../shared/filters.ts'
 import { appError, LIMITS } from '../../shared/protocol.ts'
@@ -16,10 +16,16 @@ export function toTableQuery(
   table: string,
   columns: import('../../shared/model.ts').ColumnInfo[],
   sort?: TableSort,
-  filter?: TableFilter
+  filter?: TableFilter,
+  indexes: IndexInfo[] = []
 ): TableQuery {
   const names = new Set(columns.map(column => column.name))
   const validSort = (sort ?? []).filter(item => names.has(item.column)).map(item => ({ column: item.column, dir: item.dir }))
+  const primaryColumns = indexes.find(index => index.primary)?.columns.filter(name => names.has(name)) ?? []
+  const sortColumns = new Set(validSort.map(item => item.column))
+  const stableSort = validSort.length === 0
+    ? primaryColumns.map(column => ({ column, dir: 'asc' as const }))
+    : [...validSort, ...primaryColumns.filter(column => !sortColumns.has(column)).map(column => ({ column, dir: 'asc' as const }))]
   const filters = Object.entries(filter?.columns ?? []).flatMap(([column, text]) => {
     if (!names.has(column)) return []
     const parsed = parseColumnFilter(text)
@@ -29,7 +35,7 @@ export function toTableQuery(
     schema,
     table,
     columns: columnsOnly(columns),
-    sort: validSort,
+    sort: stableSort,
     filters,
     ...(filter?.search?.trim() ? { search: filter.search.trim() } : {}),
     ...(filter?.where?.trim() ? { where: filter.where.trim() } : {})
@@ -72,7 +78,7 @@ export function registerTableHandlers(context: WorkerContext): void {
     const sort = input.sort
     const filter = input.filter
     return sessions.withMeta(conn, async (session, driver) => {
-      const query = toTableQuery(schema, table, detail.columns, sort, filter)
+      const query = toTableQuery(schema, table, detail.columns, sort, filter, detail.indexes)
       const page = driver.pageSql({ ...query, offset: input.offset, limit: limit + 1 })
       const outcome = await session.execute(page.sql, { maxRows: limit + 1, params: page.params })
       if (outcome.kind !== 'rows') throw appError('driver', 'Table page query did not return rows')
@@ -107,7 +113,7 @@ export function registerTableHandlers(context: WorkerContext): void {
     const detail = await tableDetail(context, conn, schema, table)
     const filter = input.filter
     return sessions.withMeta(conn, async (session, driver) => {
-      const query = toTableQuery(schema, table, detail.columns, undefined, filter)
+      const query = toTableQuery(schema, table, detail.columns, undefined, filter, detail.indexes)
       const count = driver.countSql(query)
       let timer: ReturnType<typeof setTimeout> | undefined
       try {
@@ -161,7 +167,7 @@ export function registerTableHandlers(context: WorkerContext): void {
       } else {
         if (!Number.isInteger(key.offset) || key.offset < 0) throw appError('invalid', 'Row offset is invalid')
         offset = key.offset
-        query = toTableQuery(schema, table, detail.columns, key.sort, key.filter)
+        query = toTableQuery(schema, table, detail.columns, key.sort, key.filter, detail.indexes)
       }
       const page = driver.pageSql({ ...query, offset, limit: 1 })
       const outcome = await session.execute(page.sql, { maxRows: 1, params: page.params })
