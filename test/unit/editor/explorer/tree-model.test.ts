@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { childTreeLevel, treeIndentPx } from '../../../../src/editor/explorer/tree-model.ts'
+import { childTreeLevel, supportsMaterializedViews, treeIndentPx } from '../../../../src/editor/explorer/tree-model.ts'
 
 test('tree levels and row indentation follow nesting depth', () => {
   const levels = [1]
@@ -8,4 +8,10 @@ test('tree levels and row indentation follow nesting depth', () => {
 
   assert.deepEqual(levels, [1, 2, 3, 4, 5])
   assert.deepEqual(levels.map(treeIndentPx), [6, 20, 34, 48, 62])
+})
+
+test('materialized view groups are supported by PostgreSQL and Oracle only', () => {
+  assert.equal(supportsMaterializedViews('postgres'), true)
+  assert.equal(supportsMaterializedViews('oracle'), true)
+  assert.equal(supportsMaterializedViews('mysql'), false)
 })
