@@ -8,7 +8,9 @@ export type TreeNode = {
   schema?: string
   name?: string
   objectKind?: 'table' | 'view' | 'matview'
+  collection?: 'tables' | 'views' | 'matviews' | 'columns' | 'indexes' | 'foreignKeys'
   detailKind?: 'column' | 'index' | 'foreign-key'
+  expanded?: boolean
   children?: TreeNode[]
 }
 

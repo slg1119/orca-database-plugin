@@ -1,38 +1,34 @@
-// Editor frame entry (spec §10). Starts the document session, then renders the app.
-// Scaffold version: shows the connection count and that the worker answers; the real UI replaces <Boot>.
 import { render } from 'preact'
-import { useEffect, useState } from 'preact/hooks'
-import '../shared/protocol.ts'
-
-function Boot({ text }: { text: string }) {
-  const [worker, setWorker] = useState('…')
-  useEffect(() => {
-    orca.plugin
-      .request('app.ping')
-      .then((answer) => setWorker(`worker ${answer.version}`))
-      .catch((error: unknown) => setWorker(`worker unavailable: ${String(error)}`))
-  }, [])
-  let count = '?'
-  try {
-    count = String((JSON.parse(text) as { connections?: unknown[] }).connections?.length ?? 0)
-  } catch {
-    count = 'invalid file'
-  }
-  return (
-    <main class="boot">
-      <h1>DB Explorer</h1>
-      <p>Connections: {count}</p>
-      <p>{worker}</p>
-    </main>
-  )
-}
+import { App } from './app/App.tsx'
+import { connectDocSession, decodeDoc, encodeDoc, mergeDoc, type DocSession, type DocValue } from './store/doc.ts'
 
 const root = document.getElementById('root')!
-if (typeof orca?.document?.session === 'function') {
-  orca.document.session().then((doc) => {
-    render(<Boot text={doc.value} />, root)
-    doc.onReplace((text) => render(<Boot text={text} />, root))
-  })
+
+function showMessage(title: string, detail?: string) {
+  render(<main class="frame-message"><div class="brand-mark">DB</div><h1>{title}</h1>{detail && <p>{detail}</p>}</main>, root)
+}
+
+function setTheme(colorScheme: 'light' | 'dark') {
+  document.documentElement.classList.remove('light', 'dark')
+  document.documentElement.classList.add(colorScheme)
+  document.documentElement.dataset.theme = colorScheme
+}
+
+if (typeof orca?.document?.session !== 'function') {
+  showMessage('DB Explorer needs the Orca desktop app', 'Open a .orcadb file in Orca 1.4.248 or later.')
 } else {
-  root.textContent = 'DB Explorer needs the Orca desktop app 1.4.248 or later.'
+  showMessage('Opening database workspace…')
+  void orca.document.session<DocValue>({
+    decode: decodeDoc,
+    encode: encodeDoc,
+    merge: mergeDoc
+  }).then(session => {
+    connectDocSession(session as DocSession)
+    const colorScheme = document.documentElement.classList.contains('dark') ? 'dark' : 'light'
+    setTheme(colorScheme)
+    orca.on('theme', event => setTheme(event.colorScheme))
+    render(<App />, root)
+  }).catch(error => {
+    showMessage('Could not open this database workspace', error instanceof Error ? error.message : String(error))
+  })
 }

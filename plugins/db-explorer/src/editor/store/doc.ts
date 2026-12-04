@@ -1,14 +1,11 @@
 import { signal, type Signal } from '@preact/signals'
 import type { ConnectionConfig } from '../../shared/model.ts'
-import { emptyDoc, mergeOrcadb, parseOrcadb, serializeOrcadb, type OrcadbDoc } from '../../shared/orcadb.ts'
+import { emptyDoc, serializeOrcadb, type OrcadbDoc } from '../../shared/orcadb.ts'
+import { subscribeDocSession, type DocSessionLike, type DocValue } from './doc-model.ts'
+export { decodeDoc, encodeDoc, mergeDoc } from './doc-model.ts'
+export type { DocContent, DocValue } from './doc-model.ts'
 
-type DocValue = { raw: string; parsed: OrcadbDoc | null; error: string | null }
-export type DocSession = {
-  readonly value: DocValue
-  readonly readOnly: boolean
-  change(value: DocValue): void
-  onReplace(handler: (value: DocValue) => void): { dispose(): void }
-}
+export type DocSession = DocSessionLike<DocValue>
 
 export const doc: Signal<OrcadbDoc> = signal(emptyDoc())
 export const docError: Signal<string | null> = signal(null)
@@ -16,27 +13,6 @@ export const readOnlyDoc: Signal<boolean> = signal(false)
 
 let session: DocSession | null = null
 let rawText = ''
-
-export function decodeDoc(text: string): DocValue {
-  const parsed = parseOrcadb(text)
-  return parsed.ok
-    ? { raw: text, parsed: parsed.doc, error: null }
-    : { raw: text, parsed: null, error: parsed.error }
-}
-
-export function encodeDoc(value: DocValue): string {
-  return value.parsed ? serializeOrcadb(value.parsed) : value.raw
-}
-
-export function mergeDoc(base: DocValue, outside: DocValue, mine: DocValue): DocValue {
-  if (base.parsed && outside.parsed && mine.parsed) {
-    const merged = mergeOrcadb(base.parsed, outside.parsed, mine.parsed)
-    return { raw: serializeOrcadb(merged), parsed: merged, error: null }
-  }
-  if (!mine.parsed) return outside
-  if (!outside.parsed) return mine
-  return outside
-}
 
 function showValue(value: DocValue): void {
   rawText = value.raw
@@ -47,8 +23,7 @@ function showValue(value: DocValue): void {
 export function connectDocSession(next: DocSession): void {
   session = next
   readOnlyDoc.value = next.readOnly
-  showValue(next.value)
-  next.onReplace(showValue)
+  subscribeDocSession(next, showValue)
 }
 
 export function connection(connId: string): ConnectionConfig | undefined {
