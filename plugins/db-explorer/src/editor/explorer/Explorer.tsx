@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'preact/hooks'
 import type { ConnectionConfig, ObjectKind, SchemaInfo } from '../../shared/model.ts'
 import { doc, readOnlyDoc, updateDoc } from '../store/doc.ts'
-import { activeTabId, newConsole, openTab, tabs, type TabState } from '../store/tabs.ts'
+import { newConsole, openTab, type TabState } from '../store/tabs.ts'
 import type { EditorServices } from '../services.ts'
-import { activeActivity, explorerSnapshot, historyInsertRequest, sidebarExpanded } from '../shell/state.ts'
+import { activeActivity, explorerSnapshot, openHistoryQuery, queryHistoryByConnection, sidebarExpanded } from '../shell/state.ts'
 import { buildTree, childTreeLevel, reduceTree, supportsMaterializedViews, treeIndentPx, type NodeLoadState, type TreeAction, type TreeNode, type TreeState } from './tree-model.ts'
 
 type Props = { services: EditorServices; onAddConnection(): void }
@@ -37,8 +37,12 @@ export function Explorer({ services, onAddConnection }: Props) {
   const [width, setWidth] = useState(260)
   const [connStates, setConnStates] = useState<Record<string, ConnState>>({})
   const [focusedId, setFocusedId] = useState<string | null>(null)
-  const [recentQueries, setRecentQueries] = useState<Array<{ conn: ConnectionConfig; sql: string; at: string; elapsedMs: number; ok: boolean }>>([])
   const [recentOpen, setRecentOpen] = useState(true)
+  const histories = queryHistoryByConnection.value
+  const recentQueries = useMemo(() => connections
+    .flatMap(conn => (histories[conn.id] ?? []).map(entry => ({ conn, ...entry })))
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+    .slice(0, 3), [connections, histories])
 
   useEffect(() => { explorerSnapshot.value = { roots, state } }, [roots, state])
 
@@ -47,25 +51,6 @@ export function Explorer({ services, onAddConnection }: Props) {
     window.addEventListener('dbx:refresh-explorer', refresh)
     return () => window.removeEventListener('dbx:refresh-explorer', refresh)
   }, [])
-
-  useEffect(() => {
-    let alive = true
-    const reload = () => {
-      void Promise.all(connections.map(async conn => {
-        const value = await orca.storage.get(`history:${conn.id}`).catch(() => null)
-        if (!Array.isArray(value)) return []
-        return value.filter((entry): entry is { sql: string; at: string; elapsedMs: number; ok: boolean } =>
-          typeof entry === 'object' && entry !== null && typeof (entry as { sql?: unknown }).sql === 'string' &&
-          typeof (entry as { at?: unknown }).at === 'string' && typeof (entry as { elapsedMs?: unknown }).elapsedMs === 'number' &&
-          typeof (entry as { ok?: unknown }).ok === 'boolean').map(entry => ({ conn, ...entry }))
-      })).then(groups => {
-        if (alive) setRecentQueries(groups.flat().sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 3))
-      })
-    }
-    reload()
-    window.addEventListener('dbx:history-updated', reload)
-    return () => { alive = false; window.removeEventListener('dbx:history-updated', reload) }
-  }, [connections.map(conn => conn.id).join(':')])
 
   useEffect(() => {
     let alive = true
@@ -200,12 +185,7 @@ export function Explorer({ services, onAddConnection }: Props) {
   const connectionStatus = (id: string) => connStates[id]?.state ?? 'idle'
 
   function openRecentQuery(connId: string, sql: string) {
-    let tab = tabs.value.find((item): item is Extract<TabState, { kind: 'console' }> => item.kind === 'console' && item.connId === connId)
-    if (!tab) tab = newConsole(connId)
-    activeTabId.value = tab.id
-    historyInsertRequest.value = { consoleId: tab.consoleId, sql, nonce: Date.now() }
-    activeActivity.value = 'database'
-    sidebarExpanded.value = true
+    openHistoryQuery(connId, sql)
   }
 
   return <aside class="explorer" style={{ width: `${width}px` }} aria-label="Database explorer">

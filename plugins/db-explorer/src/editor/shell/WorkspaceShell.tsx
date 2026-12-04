@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { displayCell } from '../../shared/format.ts'
 import type { ConnectionConfig } from '../../shared/model.ts'
+import type { QueryHistoryEntry } from '../console/logic.ts'
 import type { EditorServices } from '../services.ts'
 import { Explorer } from '../explorer/Explorer.tsx'
 import { Dialogs } from '../dialogs/Dialogs.tsx'
@@ -28,6 +29,10 @@ import {
   gridInspectorSelection,
   historyInsertRequest,
   inspectorOpenByTab,
+  mergeConnectionHistory,
+  openHistoryQuery,
+  queryHistoryByConnection,
+  selectConsoleForConnection,
   setInspectorOpen,
   sidebarExpanded,
 } from './state.ts'
@@ -71,7 +76,7 @@ function closeAndFocus(id: string) {
   closeTab(id)
   requestAnimationFrame(() => {
     const nextTab = activeTabId.value
-    document.getElementById(nextTab ? `tab-${nextTab}` : 'tab-add')?.focus()
+    document.getElementById(nextTab ? `tab-${nextTab}` : 'command-trigger')?.focus()
   })
 }
 
@@ -101,9 +106,14 @@ function TopToolbar({ onAddConnection }: { onAddConnection(): void }) {
       <span class="ide-brand-mark">DB</span><span class="ide-brand-copy"><strong>DB Explorer</strong><small>Database workspace</small></span>
     </div>
     <span class="ide-toolbar-divider" aria-hidden="true" />
-    <label class="toolbar-select connection-picker">
+    <label class="toolbar-select connection-picker" title={conn ? `${conn.name} · ${driverLabel(conn)}` : 'No connection'}>
       <span class={connectionClass(conn)} aria-hidden="true" />
-      <select aria-label="Connection" value={selectedConnId ?? ''} disabled={!connections.length} onChange={event => selectConnection(event.currentTarget.value)}>
+      <span class="connection-picker-copy" aria-hidden="true">
+        <span class="connection-picker-name">{conn?.name ?? 'No connection'}</span>
+        {conn && <small class="connection-picker-engine">{driverLabel(conn)}</small>}
+      </span>
+      <span class="connection-picker-chevron" aria-hidden="true">⌄</span>
+      <select class="connection-picker-select" aria-label="Connection" value={selectedConnId ?? ''} disabled={!connections.length} onChange={event => selectConnection(event.currentTarget.value)}>
         {!connections.length && <option value="">No connection</option>}
         {connections.map(item => <option key={item.id} value={item.id}>{item.name} · {driverLabel(item)}</option>)}
       </select>
@@ -130,30 +140,32 @@ function TopToolbar({ onAddConnection }: { onAddConnection(): void }) {
 }
 
 function ActivitySidebar({ services, onAddConnection }: Props) {
-  const [history, setHistory] = useState<Array<{ conn: ConnectionConfig; sql: string; at: string; elapsedMs: number; ok: boolean }>>([])
   const connections = doc.value.connections
+  const histories = queryHistoryByConnection.value
+  const history = connections.flatMap(conn => (histories[conn.id] ?? []).map(entry => ({ conn, ...entry })))
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
   const currentActivity = activeActivity.value
   const expanded = sidebarExpanded.value
 
   useEffect(() => {
     let alive = true
-    const reload = () => {
-      void Promise.all(connections.map(async conn => {
+    const reload = async () => {
+      const loaded = await Promise.all(connections.map(async conn => {
         const value = await orca.storage.get(`history:${conn.id}`).catch(() => null)
-        if (!Array.isArray(value)) return []
-        return value.filter((entry): entry is { sql: string; at: string; elapsedMs: number; ok: boolean } =>
+        const entries = Array.isArray(value) ? value.filter((entry): entry is QueryHistoryEntry =>
           typeof entry === 'object' && entry !== null && typeof (entry as { sql?: unknown }).sql === 'string' &&
           typeof (entry as { at?: unknown }).at === 'string' && typeof (entry as { elapsedMs?: unknown }).elapsedMs === 'number' &&
-          typeof (entry as { ok?: unknown }).ok === 'boolean')
-          .map(entry => ({ conn, ...entry }))
-      })).then(groups => {
-        if (alive) setHistory(groups.flat().sort((a, b) => Date.parse(b.at) - Date.parse(a.at)))
-      })
+          typeof (entry as { ok?: unknown }).ok === 'boolean') : []
+        return { connId: conn.id, entries }
+      }))
+      if (alive) for (const { connId, entries } of loaded) mergeConnectionHistory(connId, entries)
     }
-    reload()
-    window.addEventListener('dbx:history-updated', reload)
-    if (window.matchMedia('(max-width: 900px)').matches) sidebarExpanded.value = false
-    return () => { alive = false; window.removeEventListener('dbx:history-updated', reload) }
+    void reload()
+    const compact = window.matchMedia('(max-width: 900px)')
+    const collapseOnCompact = () => { if (compact.matches) sidebarExpanded.value = false }
+    collapseOnCompact()
+    compact.addEventListener('change', collapseOnCompact)
+    return () => { alive = false; compact.removeEventListener('change', collapseOnCompact) }
   }, [connections.map(conn => conn.id).join(':')])
 
   const chooseActivity = (id: 'database' | 'history') => {
@@ -162,12 +174,7 @@ function ActivitySidebar({ services, onAddConnection }: Props) {
   }
 
   function reopenHistory(connId: string, sql: string) {
-    let consoleTab = tabs.value.find((tab): tab is Extract<TabState, { kind: 'console' }> => tab.kind === 'console' && tab.connId === connId)
-    if (!consoleTab) consoleTab = newConsole(connId)
-    activeTabId.value = consoleTab.id
-    historyInsertRequest.value = { consoleId: consoleTab.consoleId, sql, nonce: Date.now() }
-    activeActivity.value = 'database'
-    sidebarExpanded.value = true
+    openHistoryQuery(connId, sql)
   }
 
   return <div class="workspace-navigation" data-expanded={expanded ? 'true' : 'false'}>
@@ -219,7 +226,7 @@ function EditorWorkspace({ onAddConnection, services }: { onAddConnection(): voi
   }
 
   return <main class="editor-workspace">
-    <div class="tab-strip" role="tablist" aria-label="Open database views">
+    {values.length > 0 && <div class="tab-strip" role="tablist" aria-label="Open database views">
       <div class="tab-list-scroll">
         {values.map(tab => <div class={`tab-chip ${activeId === tab.id ? 'active' : ''}`} key={tab.id} role="presentation" onAuxClick={event => { if (event.button === 1) { event.preventDefault(); closeAndFocus(tab.id) } }}>
           <button type="button" id={`tab-${tab.id}`} role="tab" aria-controls={`panel-${tab.id}`} aria-selected={activeId === tab.id} onClick={() => { activeTabId.value = tab.id }} title={tab.title}>
@@ -229,15 +236,20 @@ function EditorWorkspace({ onAddConnection, services }: { onAddConnection(): voi
         </div>)}
       </div>
       {connections.length > 0 && <button id="tab-add" class="icon-button tab-add" type="button" aria-label="Add connection" title="Add connection" onClick={onAddConnection} disabled={readOnlyDoc.value}>＋</button>}
-    </div>
-    <div class="editor-breadcrumb" aria-label="Current location">
+    </div>}
+    {current && <div class="editor-breadcrumb" aria-label="Current location">
       {currentConn && <><span>{currentConn.name} · {driverLabel(currentConn)}</span><span aria-hidden="true">›</span></>}
-      {(current?.kind === 'table' || current?.kind === 'ddl') && <><span>{current.schema}</span><span aria-hidden="true">›</span><strong>{current.kind === 'table' ? current.table : current.name}</strong></>}
-      {current?.kind === 'console' && <strong>{current.title}</strong>}
-      {current?.kind === 'connection' && <strong>{current.title}</strong>}
-    </div>
+      {(current.kind === 'table' || current.kind === 'ddl') && <><span>{current.schema}</span><span aria-hidden="true">›</span><strong>{current.kind === 'table' ? current.table : current.name}</strong></>}
+      {current.kind === 'console' && <strong>{current.title}</strong>}
+      {current.kind === 'connection' && <strong>{current.title}</strong>}
+    </div>}
     <div class="tab-content">
-      {values.length > 0 ? values.map(tab => <div class="tab-panel" id={`panel-${tab.id}`} key={tab.id} role="tabpanel" aria-labelledby={`tab-${tab.id}`} hidden={activeId !== tab.id}>{renderTab(tab)}</div>) : <div class="tab-panel"><div class="empty-view"><div class="empty-glyph">◈</div><h1>Choose a database object</h1><p>Open a table, view its DDL, or start a console from the explorer.</p><button type="button" onClick={onAddConnection} disabled={readOnlyDoc.value}>Add connection</button></div></div>}
+      {values.length > 0 ? values.map(tab => <div class="tab-panel" id={`panel-${tab.id}`} key={tab.id} role="tabpanel" aria-labelledby={`tab-${tab.id}`} hidden={activeId !== tab.id}>{renderTab(tab)}</div>) : connections.length === 0 ? <div class="welcome-state">
+        <div class="welcome-art"><span>⌘</span><i>▧</i></div>
+        <p class="eyebrow">A DATABASE WORKSPACE</p><h1>Bring your databases together.</h1>
+        <p>Add a PostgreSQL, MySQL, or Oracle connection to browse schemas, tables, and database objects.</p>
+        <button type="button" class="primary large" onClick={onAddConnection} disabled={readOnlyDoc.value}>Add connection</button>
+      </div> : <div class="empty-view"><div class="empty-glyph">◈</div><h1>Choose a database object</h1><p>Open a table, view its DDL, or start a console from the explorer.</p><button type="button" onClick={onAddConnection} disabled={readOnlyDoc.value}>Add connection</button></div>}
     </div>
   </main>
 }
@@ -305,7 +317,7 @@ function InspectorPanel({ services }: { services: EditorServices }) {
 
 function StatusBar() {
   const current = activeTab()
-  const conn = doc.value.connections.find(item => item.id === current?.connId)
+  const conn = doc.value.connections.find(item => item.id === (current?.connId ?? activeConnectionId()))
   const tools = activeConsoleTools.value
   const metrics = activeResultStatus.value.tabId === current?.id ? activeResultStatus.value : null
   const cursor = activeCursor.value?.tabId === current?.id ? activeCursor.value : null
@@ -321,7 +333,7 @@ function StatusBar() {
   })
   return <footer class="ide-statusbar">
     {conn && <span class="status-connection" title={`${conn.name} · ${driverLabel(conn)}`}><i class={connectionClass(conn)} />{content.connection}</span>}
-    {content.schema && <span class="status-segment">{content.schema}</span>}
+    <span class="status-segment status-schema">{content.schema === '—' ? 'Schema: —' : `Schema: ${content.schema}`}</span>
     {content.transaction && <span class="status-segment">{content.transaction}</span>}
     <span class="status-spacer" />
     {content.cursor && <span class="status-segment">{content.cursor}</span>}
@@ -334,7 +346,8 @@ function CommandPalette({ onAddConnection }: { onAddConnection(): void }) {
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
   const input = useRef<HTMLInputElement>(null)
-  const items = useMemo(() => buildPaletteIndex(tabs.value, doc.value.connections, explorerSnapshot.value.roots, explorerSnapshot.value.state), [tabs.value, doc.value.connections, explorerSnapshot.value])
+  const histories = queryHistoryByConnection.value
+  const items = useMemo(() => buildPaletteIndex(tabs.value, doc.value.connections, explorerSnapshot.value.roots, explorerSnapshot.value.state, histories), [tabs.value, doc.value.connections, explorerSnapshot.value, histories])
   const filtered = useMemo(() => filterPaletteIndex(items, query), [items, query])
 
   function close() {
@@ -360,6 +373,11 @@ function CommandPalette({ onAddConnection }: { onAddConnection(): void }) {
 
   function activate(item: PaletteItem) {
     if (item.kind === 'tab' && item.tabId) activeTabId.value = item.tabId
+    else if (item.kind === 'connection' && item.connId) {
+      selectConsoleForConnection(item.connId)
+      activeActivity.value = 'database'
+      sidebarExpanded.value = true
+    } else if (item.kind === 'query' && item.connId && item.sql !== undefined) openHistoryQuery(item.connId, item.sql)
     else if ((item.kind === 'table' || item.kind === 'view') && item.connId && item.schema && item.name && item.objectKind) {
       if (item.objectKind === 'table') openTab({ kind: 'table', id: `table:${item.connId}:${item.schema}:${item.name}`, connId: item.connId, schema: item.schema, table: item.name, title: item.name })
       else openTab({ kind: 'ddl', id: `ddl:${item.connId}:${item.schema}:${item.name}:${item.objectKind}`, connId: item.connId, schema: item.schema, name: item.name, objectKind: item.objectKind, title: `DDL: ${item.name}` })
