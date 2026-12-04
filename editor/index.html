@@ -777,6 +777,10 @@
   --dbx-font-sans: var(--orca-font-sans, Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
   --dbx-mono: var(--orca-font-mono, "SF Mono", SFMono-Regular, ui-monospace, Menlo, Consolas, monospace);
   --dbx-success: color-mix(in srgb, #258755 88%, var(--dbx-bg));
+  --dbx-syntax-keyword: var(--dbx-accent);
+  --dbx-syntax-number: color-mix(in srgb, var(--dbx-fg) 76%, #2f6ea7);
+  --dbx-syntax-string: var(--dbx-danger);
+  --dbx-syntax-comment: color-mix(in srgb, var(--dbx-muted) 55%, var(--dbx-fg));
   --dbx-connection-red: #dc4a4a;
   --dbx-connection-orange: #d98224;
   --dbx-connection-yellow: #c59b15;
@@ -796,6 +800,10 @@ html.dark {
   --dbx-selection: color-mix(in srgb, var(--dbx-surface-soft) 82%, var(--dbx-bg));
   --dbx-zebra: color-mix(in srgb, var(--dbx-surface-soft) 42%, var(--dbx-surface));
   --dbx-success: color-mix(in srgb, #6bd6a1 88%, var(--dbx-bg));
+  --dbx-syntax-keyword: var(--dbx-accent);
+  --dbx-syntax-number: color-mix(in srgb, var(--dbx-fg) 78%, #6eb7e8);
+  --dbx-syntax-string: var(--dbx-danger);
+  --dbx-syntax-comment: color-mix(in srgb, var(--dbx-muted) 35%, var(--dbx-fg));
 }
 * {
   box-sizing: border-box;
@@ -1097,6 +1105,13 @@ input[type=checkbox] {
   border: 0;
   padding: 0;
   background: transparent;
+}
+button.menu-dismiss:hover:not(:disabled),
+button.menu-dismiss:focus,
+button.menu-dismiss:active {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
 }
 .context-menu {
   position: fixed;
@@ -1575,6 +1590,6 @@ input[type=checkbox] {
 </head>
 <body>
 <div id="root"></div>
-<script type="module" src="assets/editor-NLUB2YH6.js"></script>
+<script type="module" src="assets/editor-UCLUVICT.js"></script>
 </body>
 </html>

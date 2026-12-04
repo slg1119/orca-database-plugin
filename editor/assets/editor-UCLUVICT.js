@@ -24142,7 +24142,7 @@ function SqlEditor(props) {
           history(),
           search(),
           drawSelection(),
-          syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+          syntaxHighlighting(sqlHighlightStyle),
           language2.current.of(languageExtension(props.dialect, props.schema, props.completion)),
           theme2.current.of(editorTheme(props.colorScheme)),
           errorMark.current.of(errorDecoration(null, 0)),
@@ -24218,6 +24218,13 @@ function languageExtension(dialect2, schema, completion) {
     upperCaseKeywords: true
   });
 }
+var sqlHighlightStyle = HighlightStyle.define([
+  { tag: tags.keyword, color: "var(--dbx-syntax-keyword)" },
+  { tag: [tags.number, tags.bool, tags.null], color: "var(--dbx-syntax-number)" },
+  { tag: tags.string, color: "var(--dbx-syntax-string)" },
+  { tag: tags.comment, color: "var(--dbx-syntax-comment)" },
+  { tag: tags.typeName, color: "var(--dbx-syntax-keyword)" }
+]);
 function editorTheme(colorScheme) {
   return EditorView.theme({
     "&": {
@@ -24249,6 +24256,12 @@ function errorDecoration(position, docLength) {
   return EditorView.decorations.of(Decoration.set([
     Decoration.mark({ class: "cm-dbx-error" }).range(from, from + 1)
   ]));
+}
+
+// src/editor/row-count.ts
+function formatRowCount(count, descriptor) {
+  const label = `${count.toLocaleString()} ${count === 1 ? "row" : "rows"}`;
+  return descriptor ? `${label} ${descriptor}` : label;
 }
 
 // src/editor/console/logic.ts
@@ -24824,8 +24837,8 @@ function OutputLine({ statement, at }) {
   const outcome = statement.outcome;
   let message = "running";
   let isError = false;
-  if (outcome?.kind === "rows") message = `${outcome.rowCount.toLocaleString()} rows${outcome.truncated ? " (truncated)" : ""}`;
-  else if (outcome?.kind === "update") message = `${outcome.affected.toLocaleString()} rows affected`;
+  if (outcome?.kind === "rows") message = `${formatRowCount(outcome.rowCount)}${outcome.truncated ? " (truncated)" : ""}`;
+  else if (outcome?.kind === "update") message = formatRowCount(outcome.affected, "affected");
   else if (outcome?.kind === "ok") message = "ok";
   else if (outcome?.kind === "skipped") message = "skipped";
   else if (outcome?.kind === "error") {
@@ -25641,7 +25654,7 @@ function Grid(props) {
         }, children: format === "sql" ? "SQL INSERT" : format.toUpperCase() }, format)) })
       ] }),
       props.toolbar,
-      /* @__PURE__ */ a4("span", { class: "dbx-grid-row-count", children: pageState.total === null ? `${loadedEnd}${pageState.hasMore ? "+" : ""} rows` : `${pageState.total.toLocaleString()} rows` })
+      /* @__PURE__ */ a4("span", { class: "dbx-grid-row-count", children: pageState.total === null ? pageState.hasMore ? `${loadedEnd}+ rows` : formatRowCount(loadedEnd) : formatRowCount(pageState.total) })
     ] }),
     pageState.error && /* @__PURE__ */ a4("div", { class: "dbx-grid-error", role: "alert", children: [
       pageState.error,
@@ -25814,7 +25827,7 @@ function ResultGrid(props) {
     try {
       const result = await runExport(props.services, input, `${sqlTableName.trim() || "result"}.${format === "markdown" ? "md" : format === "sql" ? "sql" : format}`);
       if (result.state === "ready") setReadyExport(result);
-      else if (result.state === "saved") props.services.notify(`Exported ${result.rows.toLocaleString()} rows${result.truncated ? " (truncated)" : ""}`);
+      else if (result.state === "saved") props.services.notify(`Exported ${formatRowCount(result.rows)}${result.truncated ? " (truncated)" : ""}`);
     } catch (error) {
       props.services.notify(error instanceof Error ? error.message : String(error), "error");
     }
@@ -25824,21 +25837,17 @@ function ResultGrid(props) {
       /* @__PURE__ */ a4("span", { children: "SQL table" }),
       /* @__PURE__ */ a4("input", { value: sqlTableName, "aria-label": "SQL INSERT table name", onInput: (event) => setSqlTableName(event.currentTarget.value) })
     ] }),
-    /* @__PURE__ */ a4("span", { class: "dbx-result-row-count", children: [
-      props.rowCount.toLocaleString(),
-      " rows buffered"
-    ] }),
+    /* @__PURE__ */ a4("span", { class: "dbx-result-row-count", children: formatRowCount(props.rowCount, "buffered") }),
     props.truncated && /* @__PURE__ */ a4("span", { class: "dbx-result-truncated", children: [
       "truncated at ",
-      props.rowCount.toLocaleString(),
-      " rows"
+      formatRowCount(props.rowCount)
     ] }),
     props.truncated && props.onFetchAll && /* @__PURE__ */ a4("button", { type: "button", onClick: props.onFetchAll, children: "Fetch all" }),
-    readyExport && /* @__PURE__ */ a4("span", { class: "dbx-export-status", children: readyExport.truncated ? `Export ready \xB7 ${readyExport.rows.toLocaleString()} rows \xB7 truncated` : `Export ready \xB7 ${readyExport.rows.toLocaleString()} rows` }),
+    readyExport && /* @__PURE__ */ a4("span", { class: "dbx-export-status", children: readyExport.truncated ? `Export ready \xB7 ${formatRowCount(readyExport.rows)} \xB7 truncated` : `Export ready \xB7 ${formatRowCount(readyExport.rows)}` }),
     readyExport && /* @__PURE__ */ a4("button", { type: "button", onClick: () => {
       void readyExport.save().then((result) => {
         setReadyExport(null);
-        if (result.state === "saved") props.services.notify(`Exported ${result.rows.toLocaleString()} rows${result.truncated ? " (truncated)" : ""}`);
+        if (result.state === "saved") props.services.notify(`Exported ${formatRowCount(result.rows)}${result.truncated ? " (truncated)" : ""}`);
       }).catch((error) => props.services.notify(error instanceof Error ? error.message : String(error), "error"));
     }, children: "Save\u2026" })
   ] });
@@ -25943,7 +25952,7 @@ function TableTab(props) {
         `${props.table}.${format === "markdown" ? "md" : format}`
       ));
       if (result.state === "ready") setReadyExport(result);
-      else if (result.state === "saved") props.services.notify(`Exported ${result.rows.toLocaleString()} rows${result.truncated ? " (truncated)" : ""}`);
+      else if (result.state === "saved") props.services.notify(`Exported ${formatRowCount(result.rows)}${result.truncated ? " (truncated)" : ""}`);
     } catch (error) {
       props.services.notify(error instanceof Error ? error.message : String(error), "error");
     }
@@ -25953,10 +25962,6 @@ function TableTab(props) {
       /* @__PURE__ */ a4("span", { children: "WHERE" }),
       /* @__PURE__ */ a4("input", { value: whereDraft, placeholder: "SQL filter fragment; press Enter", onInput: (event) => setWhereDraft(event.currentTarget.value), onKeyDown: applyWhere })
     ] }),
-    count && /* @__PURE__ */ a4("span", { class: "dbx-table-count", children: [
-      count.exact ? count.count.toLocaleString() : `\u2248${count.count.toLocaleString()}`,
-      " rows"
-    ] }),
     /* @__PURE__ */ a4("button", { type: "button", onClick: () => {
       setWhereError("");
       setRefreshVersion((version) => version + 1);
@@ -25965,11 +25970,11 @@ function TableTab(props) {
       /* @__PURE__ */ a4("span", { children: "SQL table" }),
       /* @__PURE__ */ a4("input", { value: sqlTableName, "aria-label": "SQL INSERT table name", onInput: (event) => setSqlTableName(event.currentTarget.value) })
     ] }),
-    readyExport && /* @__PURE__ */ a4("span", { class: "dbx-export-status", children: readyExport.truncated ? `Export ready \xB7 ${readyExport.rows.toLocaleString()} rows \xB7 truncated` : `Export ready \xB7 ${readyExport.rows.toLocaleString()} rows` }),
+    readyExport && /* @__PURE__ */ a4("span", { class: "dbx-export-status", children: readyExport.truncated ? `Export ready \xB7 ${formatRowCount(readyExport.rows)} \xB7 truncated` : `Export ready \xB7 ${formatRowCount(readyExport.rows)}` }),
     readyExport && /* @__PURE__ */ a4("button", { type: "button", onClick: () => {
       void readyExport.save().then((result) => {
         setReadyExport(null);
-        if (result.state === "saved") props.services.notify(`Exported ${result.rows.toLocaleString()} rows${result.truncated ? " (truncated)" : ""}`);
+        if (result.state === "saved") props.services.notify(`Exported ${formatRowCount(result.rows)}${result.truncated ? " (truncated)" : ""}`);
       }).catch((error) => props.services.notify(error instanceof Error ? error.message : String(error), "error"));
     }, children: "Save\u2026" })
   ] });
