@@ -5,7 +5,7 @@
   "name": "DB Explorer",
   "version": "1.1.0",
   "execution": "trusted-worker",
-  "description": "Browse and query PostgreSQL, MySQL and Oracle databases in an Orca tab: schema tree, SQL consoles, result grid, TLS and SSH tunnels.",
+  "description": "Browse and query PostgreSQL, MySQL and Oracle databases in an Orca tab or quick sidebar panel.",
   "author": {
     "name": "slg1119",
     "url": "https://github.com/slg1119"
@@ -20,6 +20,15 @@
   "pluginApi": 1,
   "main": "dist/worker.mjs",
   "contributes": {
+    "panels": [
+      {
+        "id": "db",
+        "title": "DB Explorer",
+        "icon": "database",
+        "entry": "panel/index.html",
+        "ui": "html"
+      }
+    ],
     "customEditors": [
       {
         "id": "orcadb",

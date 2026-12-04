@@ -97,6 +97,11 @@ export type ExportSource = { resultId: string } | { conn: ConnectionConfig; sche
 
 type Conn = { conn: ConnectionConfig }
 type ValueAnswer = { value: string | null; kind: 'text' | 'hex' }
+export type PanelWorkspaceAnswer = {
+  workspace: { name: string } | null
+  connections: ConnectionConfig[]
+  error?: string
+}
 
 declare module 'orca' {
   interface PluginRequests {
@@ -105,6 +110,8 @@ declare module 'orca' {
       input: { workspaceId?: string; sha256: string; size: number }
       output: null
     }
+    'panel.workspace': { input: Record<string, never>; output: PanelWorkspaceAnswer }
+    'panel.openWorkspace': { input: Record<string, never>; output: null }
 
     'conn.test': { input: Conn; output: { serverVersion: string; latencyMs: number } }
     'conn.getLocal': {
@@ -198,6 +205,7 @@ declare module 'orca' {
   interface PluginPanelEvents {
     'query.update': JobState
     'conn.state': ConnState
+    'panel.workspaceChanged': { name: string }
   }
 }
 
