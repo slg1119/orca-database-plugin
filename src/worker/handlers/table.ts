@@ -147,7 +147,7 @@ export function registerTableHandlers(context: WorkerContext): void {
     return sessions.withMeta(conn, async (session, driver) => {
       let query: TableQuery
       let offset = 0
-      const key = input.key as unknown as { pk: Record<string, string | number | null> } | { offset: number; sort?: TableSort; filter?: TableFilter }
+      const key = input.key
       if ('pk' in key) {
         const primaryKeys = detail.columns.filter(item => item.isPrimaryKey).map(item => item.name)
         if (!primaryKeys.length || primaryKeys.some(name => !(name in key.pk))) throw appError('invalid', 'Primary key values are incomplete')
