@@ -275,6 +275,10 @@
   background: var(--dbx-zebra);
 }
 
+.dbx-grid-table tbody .dbx-grid-cell {
+  user-select: none;
+}
+
 .dbx-grid-table tbody tr:hover td {
   background: var(--dbx-surface-soft);
 }

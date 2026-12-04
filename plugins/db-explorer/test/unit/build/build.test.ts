@@ -206,6 +206,13 @@ test('table tabs show their row count only in the grid status line', () => {
   assert.match(grid, /dbx-grid-row-count/)
 })
 
+test('grid drag selection suppresses native cell text selection', () => {
+  const gridCss = readFileSync(join(pluginRoot, 'src/editor/grid/grid.css'), 'utf8')
+  const grid = readFileSync(join(pluginRoot, 'src/editor/grid/Grid.tsx'), 'utf8')
+  assert.match(gridCss, /\.dbx-grid-table tbody \.dbx-grid-cell\s*\{[^}]*user-select:\s*none/s)
+  assert.match(grid, /onPointerDown=\{event => \{[^}]*event\.preventDefault\(\)[^}]*dragSelection\.current = true/s)
+})
+
 test('dev build loads the mock before the editor and production removes dev output', (t) => {
   const root = copyProject(t)
   mkdirSync(join(root, 'src/editor/dev'), { recursive: true })
