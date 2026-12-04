@@ -49,10 +49,11 @@ test('pageSql/countSql build every comparison, null check, where, sort and bind 
     where: '"ID" > 0 OR "TITLE" IS NULL',
     sort: [{ column: 'ID', dir: 'desc' }, { column: 'TITLE', dir: 'asc' }],
   }
-  const from = 'FROM "Case""Schema"."T" WHERE "ID" = :1 AND "TITLE" <> :2 AND "ID" > :3 AND "ID" >= :4 AND "ID" < :5 AND "ID" <= :6 AND "BODY" IS NULL AND "PAYLOAD" IS NOT NULL AND ("ID" > 0 OR "TITLE" IS NULL)'
+  const from = 'FROM "Case""Schema"."T" t WHERE t."ID" = :1 AND t."TITLE" <> :2 AND t."ID" > :3 AND t."ID" >= :4 AND t."ID" < :5 AND t."ID" <= :6 AND t."BODY" IS NULL AND t."PAYLOAD" IS NOT NULL AND ("ID" > 0 OR "TITLE" IS NULL)'
+  const select = `SELECT t."ID", t."TITLE", t."BODY", t."FLAG", t."PAYLOAD", TO_CHAR(t."AT", 'YYYY-MM-DD HH24:MI:SS.FF9 TZH:TZM') AS "AT" `
   const params = ['9007199254740993', "O'Brien", '1', '2', '9', '8']
   assert.deepEqual(pageSql(query), {
-    sql: 'SELECT * ' + from + ' ORDER BY "ID" DESC, "TITLE" ASC OFFSET :7 ROWS FETCH NEXT :8 ROWS ONLY',
+    sql: select + from + ' ORDER BY t."ID" DESC, t."TITLE" ASC OFFSET :7 ROWS FETCH NEXT :8 ROWS ONLY',
     params: [...params, 5, 10],
   })
   assert.deepEqual(countSql(query), { sql: 'SELECT COUNT(*) ' + from, params })
@@ -65,7 +66,7 @@ test('contains escapes LIKE wildcards, searches CLOB and boolean text, skips bin
     { column: 'PAYLOAD', filter: { op: 'contains', value: 'ignored' } },
   ], search: 'ß' }
   const result = countSql(query)
-  assert.equal(result.sql, 'SELECT COUNT(*) FROM "Case""Schema"."T" WHERE UPPER(TO_CHAR("TITLE")) LIKE UPPER(:1) ESCAPE \'!\' AND DBMS_LOB.INSTR(UPPER("BODY"), UPPER(:2)) > 0 AND (UPPER(TO_CHAR("ID")) LIKE UPPER(:3) ESCAPE \'!\' OR UPPER(TO_CHAR("TITLE")) LIKE UPPER(:4) ESCAPE \'!\' OR DBMS_LOB.INSTR(UPPER("BODY"), UPPER(:5)) > 0 OR CASE WHEN "FLAG" THEN UPPER(:6) WHEN NOT "FLAG" THEN UPPER(:7) END LIKE UPPER(:8) ESCAPE \'!\' OR UPPER(TO_CHAR("AT")) LIKE UPPER(:9) ESCAPE \'!\')')
+  assert.equal(result.sql, `SELECT COUNT(*) FROM "Case""Schema"."T" t WHERE UPPER(TO_CHAR(t."TITLE")) LIKE UPPER(:1) ESCAPE '!' AND DBMS_LOB.INSTR(UPPER(t."BODY"), UPPER(:2)) > 0 AND (UPPER(TO_CHAR(t."ID")) LIKE UPPER(:3) ESCAPE '!' OR UPPER(TO_CHAR(t."TITLE")) LIKE UPPER(:4) ESCAPE '!' OR DBMS_LOB.INSTR(UPPER(t."BODY"), UPPER(:5)) > 0 OR CASE WHEN t."FLAG" THEN UPPER(:6) WHEN NOT t."FLAG" THEN UPPER(:7) END LIKE UPPER(:8) ESCAPE '!' OR UPPER(TO_CHAR(t."AT")) LIKE UPPER(:9) ESCAPE '!')`)
   assert.deepEqual(result.params, ['%a!_!%%', 'a_%', '%ß%', '%ß%', 'ß', 'TRUE', 'FALSE', '%ß%', '%ß%'])
 })
 
@@ -74,18 +75,42 @@ test('date and timestamp comparisons format the server value before comparing', 
     { column: 'AT', filter: { op: 'ge', value: '2024-01-01 12:34:56.000000 +09:00' } },
   ] }
   assert.deepEqual(countSql(q), {
-    sql: 'SELECT COUNT(*) FROM "Case""Schema"."T" WHERE TO_CHAR("AT", \'YYYY-MM-DD HH24:MI:SS.FF TZH:TZM\') >= :1',
+    sql: `SELECT COUNT(*) FROM "Case""Schema"."T" t WHERE t."AT" >= TO_TIMESTAMP_TZ(:1, 'YYYY-MM-DD HH24:MI:SS.FF9 TZH:TZM')`,
     params: ['2024-01-01 12:34:56.000000 +09:00'],
   })
 })
 
 test('paging binds bounds and binary-only search has no false positive', () => {
   assert.deepEqual(pageSql(base), {
-    sql: 'SELECT * FROM "Case""Schema"."T" OFFSET :1 ROWS FETCH NEXT :2 ROWS ONLY', params: [5, 10],
+    sql: `SELECT t."ID", t."TITLE", t."BODY", t."FLAG", t."PAYLOAD", TO_CHAR(t."AT", 'YYYY-MM-DD HH24:MI:SS.FF9 TZH:TZM') AS "AT" FROM "Case""Schema"."T" t OFFSET :1 ROWS FETCH NEXT :2 ROWS ONLY`, params: [5, 10],
   })
   assert.deepEqual(countSql({ ...base, columns: [{ name: 'PAYLOAD', type: 'RAW(2000)' }], search: 'x' }), {
-    sql: 'SELECT COUNT(*) FROM "Case""Schema"."T" WHERE (1 = 0)', params: [],
+    sql: 'SELECT COUNT(*) FROM "Case""Schema"."T" t WHERE (1 = 0)', params: [],
   })
+})
+
+test('pageSql projects temporal types as server text and keeps predicates on native columns', () => {
+  const query: TablePageQuery = {
+    ...base,
+    columns: [
+      { name: 'D', type: 'DATE' },
+      { name: 'TS', type: 'TIMESTAMP(9)' },
+      { name: 'TZ', type: 'TIMESTAMP(9) WITH TIME ZONE' },
+      { name: 'LTZ', type: 'TIMESTAMP(9) WITH LOCAL TIME ZONE' },
+      { name: 'N', type: 'NUMBER(20,5)' },
+    ],
+    filters: [
+      { column: 'TS', filter: { op: 'ge', value: '2024-01-02 03:04:05.123456789' } },
+    ],
+    sort: [{ column: 'TZ', dir: 'desc' }],
+    offset: 0,
+    limit: 20,
+  }
+  assert.deepEqual(pageSql(query), {
+    sql: `SELECT TO_CHAR(t."D", 'YYYY-MM-DD HH24:MI:SS') AS "D", TO_CHAR(t."TS", 'YYYY-MM-DD HH24:MI:SS.FF9') AS "TS", TO_CHAR(t."TZ", 'YYYY-MM-DD HH24:MI:SS.FF9 TZH:TZM') AS "TZ", TO_CHAR(t."LTZ", 'YYYY-MM-DD HH24:MI:SS.FF9') AS "LTZ", t."N" FROM "Case""Schema"."T" t WHERE t."TS" >= TO_TIMESTAMP(:1, 'YYYY-MM-DD HH24:MI:SS.FF9') ORDER BY t."TZ" DESC OFFSET :2 ROWS FETCH NEXT :3 ROWS ONLY`,
+    params: ['2024-01-02 03:04:05.123456789', 0, 20],
+  })
+  assert.deepEqual(pageSql({ ...query, columns: [] }).sql.startsWith('SELECT t.* FROM '), true)
 })
 
 test('describeError maps auth, cancellation, connection, native network and TLS failures', () => {
@@ -134,7 +159,9 @@ test('temporal conversion avoids process-local Date formatting and states Thin t
   const date = new Date(2024, 1, 3, 1, 2, 3, 123)
   assert.equal(temporalText(date, 'DATE'), '2024-02-03 01:02:03')
   assert.equal(temporalText(date, 'TIMESTAMP'), '2024-02-03 01:02:03.123')
-  assert.equal(temporalText(date, 'TIMESTAMP WITH TIME ZONE'), '2024-02-02T16:02:03.123Z')
+  assert.equal(temporalText(date, 'TIMESTAMP WITH TIME ZONE'), '2024-02-02 16:02:03.123 +00:00')
+  assert.equal(temporalText(date, 'TIMESTAMP WITH LOCAL TIME ZONE'), '2024-02-02 16:02:03.123 +00:00')
+  assert.equal(temporalText(new Date(2024, 1, 3, 1, 2, 3, 0), 'TIMESTAMP'), '2024-02-03 01:02:03')
 })
 
 test('toRawValue preserves precision and long text and converts bytes and exotic values to text', () => {
