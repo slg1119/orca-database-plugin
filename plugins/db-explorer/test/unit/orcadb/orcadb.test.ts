@@ -49,6 +49,35 @@ test('round-trip preserves unknown keys and normalizes key order without mutatin
   assert.equal(serializeOrcadb(emptyDoc()), '{\n  "format": 1,\n  "connections": []\n}\n')
 })
 
+test('serialization strips credential-like keys from connections, ssh and tls but keeps other unknown keys', () => {
+  const input = JSON.stringify({
+    format: 1,
+    connections: [{
+      id: 'c-credentials', name: 'db', driver: 'postgres', host: 'localhost', port: 5432,
+      Password: 'root-secret', PASSWD: 'root-passwd', pwd: 'root-pwd', passphrase: 'root-passphrase',
+      Secret: 'root-secret-value', token: 'root-token', privateKey: 'root-private-key', futureConnection: true,
+      tls: { mode: 'verify-full', PaSsWoRd: 'tls-secret', futureTls: 'kept' },
+      ssh: { host: 'jump', port: 22, Passphrase: 'ssh-passphrase', Token: 'ssh-token', futureSsh: 'kept' },
+      oracle: { token: 'not-in-ssh-or-tls', futureOracle: true }
+    }]
+  })
+  const parsed = parseOrcadb(input)
+  assert.ok(parsed.ok)
+  if (!parsed.ok) return
+  assert.equal(parsed.doc.connections[0]?.Password, 'root-secret')
+
+  const saved = JSON.parse(serializeOrcadb(parsed.doc)) as { connections: Record<string, unknown>[] }
+  const connection = saved.connections[0]!
+  assert.deepEqual(connection, {
+    id: 'c-credentials', name: 'db', driver: 'postgres', host: 'localhost', port: 5432,
+    tls: { mode: 'verify-full', futureTls: 'kept' },
+    ssh: { host: 'jump', port: 22, futureSsh: 'kept' },
+    oracle: { token: 'not-in-ssh-or-tls', futureOracle: true },
+    futureConnection: true
+  })
+  assert.deepEqual(parseOrcadb(JSON.stringify(saved)), { ok: true, doc: saved })
+})
+
 const invalid: [string, RegExp][] = [
   ['{', /JSON/i], ['null', /object/i], ['[]', /object/i],
   ['{}', /format.*1/], ['{"format":2,"connections":[]}', /format.*1/],
