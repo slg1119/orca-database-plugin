@@ -86,6 +86,9 @@ test('PostgreSQL worker queries through an in-process SSH forwarding server', { 
   const hostKey = privateKey.export({ format: 'pem', type: 'pkcs1' })
   const server = new Server({ hostKeys: [hostKey] })
   server.on('connection', (connection: SshConnection) => {
+    connection.on('error', error => {
+      assert.equal((error as Error & { code?: number }).code, 3, 'an untrusted first-use host key aborts during key exchange')
+    })
     connection.on('authentication', context => {
       if (context.method === 'password' && context.username === 'tunnel' && context.password === 'tunnel') context.accept()
       else context.reject()

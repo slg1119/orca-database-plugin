@@ -88,11 +88,14 @@ async function connectionConfig(
 }
 
 type ProbeResult = { kind: 'ready'; client: SshClient } | { kind: 'unverified'; fingerprint: string }
+type Ssh2Module = typeof import('ssh2') & { default?: typeof import('ssh2') }
 
 async function probe(spec: TunnelSpec, expectedFingerprint?: string): Promise<ProbeResult> {
   let seenFingerprint: string | undefined
   const config = await connectionConfig(spec, expectedFingerprint, value => { seenFingerprint = value })
-  const { Client } = await import('ssh2')
+  const mod = await import('ssh2') as Ssh2Module
+  const Client = mod.Client ?? mod.default?.Client
+  if (!Client) throw sshError('connect', new Error('ssh2 Client export is unavailable'))
   const client = new Client()
   return new Promise((resolve, reject) => {
     let stage: 'connect' | 'auth' = 'connect'
