@@ -1,5 +1,5 @@
 import type { Cell, Column } from '../../shared/model.ts'
-import { displayCell } from '../../shared/format.ts'
+import { displayCell, toTsv } from '../../shared/format.ts'
 import { LIMITS } from '../../shared/protocol.ts'
 import type { GridFilterState, GridPage, GridSortState, GridSource } from './types.ts'
 
@@ -78,10 +78,11 @@ export type GridSelection = {
   rowAnchor: number | null
   rowFocus: number | null
   allLoaded: boolean
+  allLoadedRows: number[] | null
 }
 
 export function createSelection(): GridSelection {
-  return { anchor: null, focus: null, rowAnchor: null, rowFocus: null, allLoaded: false }
+  return { anchor: null, focus: null, rowAnchor: null, rowFocus: null, allLoaded: false, allLoadedRows: null }
 }
 
 export function selectCell(selection: GridSelection, row: number, col: number, extend = false): GridSelection {
@@ -91,7 +92,8 @@ export function selectCell(selection: GridSelection, row: number, col: number, e
     focus: point,
     rowAnchor: null,
     rowFocus: null,
-    allLoaded: false
+    allLoaded: false,
+    allLoadedRows: null
   }
 }
 
@@ -101,16 +103,27 @@ export function selectRow(selection: GridSelection, row: number, extend = false)
     focus: null,
     rowAnchor: extend && selection.rowAnchor !== null ? selection.rowAnchor : row,
     rowFocus: row,
-    allLoaded: false
+    allLoaded: false,
+    allLoadedRows: null
   }
 }
 
-export function selectAllLoaded(_selection = createSelection()): GridSelection {
-  return { anchor: null, focus: null, rowAnchor: null, rowFocus: null, allLoaded: true }
+export function selectAllLoaded(_selection = createSelection(), loadedRows?: Iterable<number>): GridSelection {
+  return {
+    anchor: null,
+    focus: null,
+    rowAnchor: null,
+    rowFocus: null,
+    allLoaded: true,
+    allLoadedRows: loadedRows ? [...new Set(loadedRows)].sort((a, b) => a - b) : null
+  }
 }
 
 export function selectedRows(selection: GridSelection, rowCount: number): number[] {
-  if (selection.allLoaded) return Array.from({ length: Math.max(0, rowCount) }, (_, index) => index)
+  if (selection.allLoaded) {
+    if (selection.allLoadedRows) return selection.allLoadedRows.filter(row => row >= 0 && row < rowCount)
+    return Array.from({ length: Math.max(0, rowCount) }, (_, index) => index)
+  }
   const start = selection.rowAnchor ?? selection.anchor?.row
   const end = selection.rowFocus ?? selection.focus?.row
   if (start === undefined || start === null || end === undefined || end === null) return []
@@ -122,7 +135,7 @@ export function selectedRows(selection: GridSelection, rowCount: number): number
 export function selectedCells(selection: GridSelection, rowCount: number, columnCount: number): GridPoint[] {
   if (selection.allLoaded) {
     const cells: GridPoint[] = []
-    for (let row = 0; row < rowCount; row++) for (let col = 0; col < columnCount; col++) cells.push({ row, col })
+    for (const row of selectedRows(selection, rowCount)) for (let col = 0; col < columnCount; col++) cells.push({ row, col })
     return cells
   }
   if (selection.rowAnchor !== null && selection.rowFocus !== null) {
@@ -140,27 +153,61 @@ export function selectedCells(selection: GridSelection, rowCount: number, column
   return cells
 }
 
-function quoteTsv(value: string): string {
-  return /[\t\r\n"]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value
+export function isRowSelected(selection: GridSelection, row: number, rowCount: number): boolean {
+  if (selection.allLoaded) return selection.allLoadedRows ? selection.allLoadedRows.includes(row) : row >= 0 && row < rowCount
+  const start = selection.rowAnchor ?? selection.anchor?.row
+  const end = selection.rowFocus ?? selection.focus?.row
+  return start !== undefined && start !== null && end !== undefined && end !== null && row >= Math.min(start, end) && row <= Math.max(start, end)
+}
+
+export function isCellSelected(selection: GridSelection, row: number, col: number, rowCount: number, columnCount: number): boolean {
+  if (selection.allLoaded || (selection.rowAnchor !== null && selection.rowFocus !== null)) return isRowSelected(selection, row, rowCount) && col >= 0 && col < columnCount
+  if (!selection.anchor || !selection.focus) return false
+  const top = Math.min(selection.anchor.row, selection.focus.row)
+  const bottom = Math.max(selection.anchor.row, selection.focus.row)
+  const left = Math.min(selection.anchor.col, selection.focus.col)
+  const right = Math.max(selection.anchor.col, selection.focus.col)
+  return row >= top && row <= bottom && col >= left && col <= right
+}
+
+function selectionColumnIndexes(selection: GridSelection, columnCount: number): number[] {
+  const wholeRows = selection.allLoaded || (selection.rowAnchor !== null && selection.rowFocus !== null)
+  const left = wholeRows || !selection.anchor || !selection.focus ? 0 : Math.max(0, Math.min(selection.anchor.col, selection.focus.col))
+  const right = wholeRows || !selection.anchor || !selection.focus ? columnCount - 1 : Math.min(columnCount - 1, Math.max(selection.anchor.col, selection.focus.col))
+  return Array.from({ length: Math.max(0, right - left + 1) }, (_, index) => left + index)
+}
+
+function selectionTsv(
+  getRow: (index: number) => Cell[] | undefined,
+  rowCount: number,
+  selection: GridSelection,
+  columns: Column[],
+  includeColumnNames: boolean
+): string {
+  const rowIndexes = selectedRows(selection, rowCount)
+  if (!rowIndexes.length || !columns.length) return ''
+  const selectedColumns = selectionColumnIndexes(selection, columns.length)
+  const outputRows: string[][] = []
+  for (const rowIndex of rowIndexes) {
+    const row = getRow(rowIndex)
+    outputRows.push(selectedColumns.map(col => displayCell(row?.[col] ?? null)))
+  }
+  const header = includeColumnNames ? selectedColumns.map(col => columns[col]?.name ?? '') : undefined
+  return toTsv(outputRows, header)
 }
 
 export function selectionToTsv(rows: Cell[][], selection: GridSelection, columns: Column[], includeColumnNames = false): string {
-  const cells = selectedCells(selection, rows.length, columns.length)
-  if (!cells.length) return ''
-  const byRow = new Map<number, Set<number>>()
-  for (const cell of cells) {
-    const row = byRow.get(cell.row) ?? new Set<number>()
-    row.add(cell.col)
-    byRow.set(cell.row, row)
-  }
-  const selectedColumns = [...new Set(cells.map(cell => cell.col))].sort((a, b) => a - b)
-  const lines: string[] = []
-  if (includeColumnNames) lines.push(selectedColumns.map(col => quoteTsv(columns[col]?.name ?? '')).join('\t'))
-  for (const [rowIndex, columnIndexes] of byRow) {
-    const values = selectedColumns.filter(col => columnIndexes.has(col)).map(col => quoteTsv(displayCell(rows[rowIndex]?.[col] ?? null)))
-    lines.push(values.join('\t'))
-  }
-  return lines.join('\n')
+  return selectionTsv(index => rows[index], rows.length, selection, columns, includeColumnNames)
+}
+
+export function selectionToTsvFromMap(
+  rows: ReadonlyMap<number, Cell[]>,
+  selection: GridSelection,
+  rowCount: number,
+  columns: Column[],
+  includeColumnNames = false
+): string {
+  return selectionTsv(index => rows.get(index), rowCount, selection, columns, includeColumnNames)
 }
 
 type Decimal = { integer: bigint; scale: number }
@@ -196,24 +243,69 @@ function decimalText(integer: bigint, scale: number): string {
   return `${negative ? '-' : ''}${digits || '0'}`
 }
 
-export type SelectionAggregate = { count: number; numericCount: number; sum?: string; average?: string; min?: string; max?: string }
+export type SelectionAggregate = {
+  count: number
+  numericCount: number
+  sum?: string
+  average?: string
+  min?: string
+  max?: string
+  loadedCount?: number
+  partial?: boolean
+}
 
-export function aggregateSelection(rows: Cell[][], selection: GridSelection): SelectionAggregate {
-  const cells = selectedCells(selection, rows.length, rows.reduce((max, row) => Math.max(max, row.length), 0))
-  const numbers = cells.flatMap(({ row, col }) => {
-    const decimal = parseDecimal(rows[row]?.[col] ?? null)
-    return decimal ? [decimal] : []
-  })
-  const result: SelectionAggregate = { count: cells.length, numericCount: numbers.length }
-  if (!numbers.length) return result
-  const scale = Math.max(...numbers.map(number => number.scale))
-  const values = numbers.map(number => align(number, scale))
-  const sum = values.reduce((total, value) => total + value, 0n)
-  const min = values.reduce((a, b) => a < b ? a : b)
-  const max = values.reduce((a, b) => a > b ? a : b)
+function calculateAggregate(
+  getRow: (index: number) => Cell[] | undefined,
+  rowCount: number,
+  columnCount: number,
+  selection: GridSelection,
+  availableRows?: ReadonlySet<number>
+): SelectionAggregate {
+  const rowIndexes = selectedRows(selection, rowCount)
+  let columnStart = 0
+  let columnEnd = columnCount - 1
+  if (!selection.allLoaded && !(selection.rowAnchor !== null && selection.rowFocus !== null) && selection.anchor && selection.focus) {
+    columnStart = Math.max(0, Math.min(selection.anchor.col, selection.focus.col))
+    columnEnd = Math.min(columnCount - 1, Math.max(selection.anchor.col, selection.focus.col))
+  }
+  const cellCount = Math.max(0, rowIndexes.length) * Math.max(0, columnEnd - columnStart + 1)
+  let loadedCount = 0
+  let numericCount = 0
+  let scale = 0
+  let sum = 0n
+  let min: bigint | null = null
+  let max: bigint | null = null
+  const availableIndexes = availableRows ? [...availableRows].filter(row => row >= 0 && row < rowCount) : rowIndexes
+  for (const row of availableIndexes) {
+    if (!isRowSelected(selection, row, rowCount)) continue
+    for (let col = columnStart; col <= columnEnd; col++) {
+      if (!isCellSelected(selection, row, col, rowCount, columnCount)) continue
+      loadedCount++
+      const decimal = parseDecimal(getRow(row)?.[col] ?? null)
+      if (!decimal) continue
+      if (decimal.scale > scale) {
+        const factor = 10n ** BigInt(decimal.scale - scale)
+        sum *= factor
+        if (min !== null) min *= factor
+        if (max !== null) max *= factor
+        scale = decimal.scale
+      }
+      const value = align(decimal, scale)
+      sum += value
+      min = min === null || value < min ? value : min
+      max = max === null || value > max ? value : max
+      numericCount++
+    }
+  }
+  const result: SelectionAggregate = {
+    count: cellCount,
+    numericCount,
+    ...(availableRows ? { loadedCount, partial: loadedCount < cellCount } : {})
+  }
+  if (!numericCount || min === null || max === null) return result
   const averageScale = Math.max(scale, 12)
   const scaledTotal = sum * 10n ** BigInt(averageScale - scale)
-  const divisor = BigInt(values.length)
+  const divisor = BigInt(numericCount)
   const quotient = scaledTotal / divisor
   const remainder = scaledTotal % divisor
   const roundedAverage = quotient + (remainder === 0n ? 0n : (remainder < 0n ? -remainder : remainder) * 2n >= divisor ? (scaledTotal < 0n ? -1n : 1n) : 0n)
@@ -224,11 +316,29 @@ export function aggregateSelection(rows: Cell[][], selection: GridSelection): Se
   return result
 }
 
+export function aggregateSelection(rows: Cell[][], selection: GridSelection, availableRows?: ReadonlySet<number>): SelectionAggregate {
+  return calculateAggregate(index => rows[index], rows.length, rows.reduce((max, row) => Math.max(max, row.length), 0), selection, availableRows)
+}
+
+export function aggregateSelectionFromMap(
+  rows: ReadonlyMap<number, Cell[]>,
+  selection: GridSelection,
+  rowCount: number,
+  columnCount: number
+): SelectionAggregate {
+  return calculateAggregate(index => rows.get(index), rowCount, columnCount, selection, new Set(rows.keys()))
+}
+
 export function cycleSort(sort: GridSortState, column: number, shift = false): GridSortState {
-  const existing = sort.find(item => item.column === column)
+  const index = sort.findIndex(item => item.column === column)
+  const existing = index < 0 ? undefined : sort[index]
   const nextDir = existing?.dir === 'asc' ? 'desc' : existing?.dir === 'desc' ? null : 'asc'
+  if (shift) {
+    if (!nextDir) return sort.filter(item => item.column !== column)
+    if (index < 0) return [...sort, { column, dir: nextDir }]
+    return sort.map((item, itemIndex) => itemIndex === index ? { column, dir: nextDir } : item)
+  }
   const remaining = sort.filter(item => item.column !== column)
-  if (shift) return nextDir ? [...remaining, { column, dir: nextDir }] : remaining
   return nextDir ? [{ column, dir: nextDir }] : []
 }
 
