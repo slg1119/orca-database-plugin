@@ -167,6 +167,8 @@ test('editor styles map the measured Orca theme contract and keep colors in them
   }
   assert.match(baseStyles, /\.context-menu\s*\{[^}]*background:\s*var\(--dbx-popover\)/s)
   assert.match(baseStyles, /\.modal\s*\{[^}]*background:\s*var\(--dbx-surface\)/s)
+  assert.match(baseStyles, /button\.menu-dismiss:hover:not\(:disabled\)[^{}]*\{[^}]*background:\s*transparent[^}]*border:\s*0[^}]*box-shadow:\s*none/s)
+  assert.match(baseStyles, /\.modal-backdrop\s*\{[^}]*background:\s*rgb\(0 0 0 \/ 38%\)/s)
   assert.match(baseStyles, /input,\s*select\s*\{[^}]*border:\s*1px solid var\(--dbx-input\)/s)
   assert.match(baseStyles, /:focus-visible[^{}]*\{[^}]*outline:\s*2px solid var\(--dbx-ring\)/s)
   assert.match(baseStyles, /font-family:\s*var\(--dbx-font-sans\)/)
