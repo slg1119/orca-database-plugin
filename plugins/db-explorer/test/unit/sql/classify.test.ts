@@ -27,6 +27,8 @@ const classifications: ClassificationCase[] = [
   ['postgres', 'EXPLAIN (COSTS OFF) SELECT * FROM t', 'read'],
   ['postgres', 'SELECT * INTO new_table FROM t', 'write'],
   ['postgres', 'SELECT * INTO TEMP TABLE tmp FROM t', 'write'],
+  ['sqlserver', 'SELECT * INTO new_table FROM t', 'write'],
+  ['clickhouse', "SELECT * INTO OUTFILE '/tmp/result.csv' FROM t", 'write'],
   ['postgres', 'SELECT * FROM t FOR UPDATE', 'write'],
   ['postgres', 'SELECT * FROM t FOR /* row lock */ UPDATE', 'write'],
   ['postgres', "SELECT 'FOR UPDATE', 'INTO' FROM t", 'read'],
