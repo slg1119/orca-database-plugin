@@ -919,6 +919,8 @@ import { basename as basename2, extname, isAbsolute, join as join2, relative, se
 function isObject(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+var KNOWN_DRIVERS = /* @__PURE__ */ new Set(["postgres", "mysql", "oracle", "sqlite"]);
+var UNSUPPORTED_KEY = "__unsupportedConnections";
 function emptyDoc() {
   return { format: 1, connections: [] };
 }
@@ -934,15 +936,20 @@ function parseOrcadb(text) {
   if (!isObject(value)) return fail("Document must be an object");
   if (value.format !== 1) return fail("format must be 1");
   if (!Array.isArray(value.connections)) return fail("connections must be an array");
+  const known = [];
+  const unsupported = [];
   for (const [index, connection] of value.connections.entries()) {
     const path2 = `connections[${index}]`;
     if (!isObject(connection)) return fail(`${path2} must be an object`);
     for (const key of ["id", "name"]) {
       if (typeof connection[key] !== "string") return fail(`${path2}.${key} must be a string`);
     }
-    if (connection.driver !== "postgres" && connection.driver !== "mysql" && connection.driver !== "oracle" && connection.driver !== "sqlite") {
-      return fail(`${path2}.driver must be postgres, mysql, oracle or sqlite`);
+    if (typeof connection.driver !== "string") return fail(`${path2}.driver must be a string`);
+    if (!KNOWN_DRIVERS.has(connection.driver)) {
+      unsupported.push(connection);
+      continue;
     }
+    known.push(connection);
     if (connection.driver === "sqlite") {
       if (typeof connection.file !== "string" || !connection.file.trim()) return fail(`${path2}.file must be a non-empty string`);
     } else {
@@ -950,7 +957,10 @@ function parseOrcadb(text) {
       if (!Number.isInteger(connection.port)) return fail(`${path2}.port must be an integer`);
     }
   }
-  return { ok: true, doc: value };
+  const doc = { ...value, connections: known };
+  delete doc[UNSUPPORTED_KEY];
+  if (unsupported.length) doc[UNSUPPORTED_KEY] = unsupported;
+  return { ok: true, doc };
 }
 
 // src/worker/workspace-scan.ts
@@ -2885,7 +2895,7 @@ var SessionManager = class {
 };
 
 // src/worker/index.ts
-var VERSION = "1.2.4";
+var VERSION = "1.3.0";
 var currentContext;
 function activate(orca) {
   const credentials = createCredentials(orca);

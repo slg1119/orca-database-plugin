@@ -1062,6 +1062,12 @@ var credentialKeys = /* @__PURE__ */ new Set(["password", "passwd", "pwd", "pass
 function isObject(value2) {
   return typeof value2 === "object" && value2 !== null && !Array.isArray(value2);
 }
+var KNOWN_DRIVERS = /* @__PURE__ */ new Set(["postgres", "mysql", "oracle", "sqlite"]);
+var UNSUPPORTED_KEY = "__unsupportedConnections";
+function unsupportedConnections(doc4) {
+  const value2 = doc4[UNSUPPORTED_KEY];
+  return Array.isArray(value2) ? value2 : [];
+}
 function emptyDoc() {
   return { format: 1, connections: [] };
 }
@@ -1077,15 +1083,20 @@ function parseOrcadb(text) {
   if (!isObject(value2)) return fail("Document must be an object");
   if (value2.format !== 1) return fail("format must be 1");
   if (!Array.isArray(value2.connections)) return fail("connections must be an array");
+  const known = [];
+  const unsupported = [];
   for (const [index, connection] of value2.connections.entries()) {
     const path = `connections[${index}]`;
     if (!isObject(connection)) return fail(`${path} must be an object`);
     for (const key of ["id", "name"]) {
       if (typeof connection[key] !== "string") return fail(`${path}.${key} must be a string`);
     }
-    if (connection.driver !== "postgres" && connection.driver !== "mysql" && connection.driver !== "oracle" && connection.driver !== "sqlite") {
-      return fail(`${path}.driver must be postgres, mysql, oracle or sqlite`);
+    if (typeof connection.driver !== "string") return fail(`${path}.driver must be a string`);
+    if (!KNOWN_DRIVERS.has(connection.driver)) {
+      unsupported.push(connection);
+      continue;
     }
+    known.push(connection);
     if (connection.driver === "sqlite") {
       if (typeof connection.file !== "string" || !connection.file.trim()) return fail(`${path}.file must be a non-empty string`);
     } else {
@@ -1093,7 +1104,10 @@ function parseOrcadb(text) {
       if (!Number.isInteger(connection.port)) return fail(`${path}.port must be an integer`);
     }
   }
-  return { ok: true, doc: value2 };
+  const doc4 = { ...value2, connections: known };
+  delete doc4[UNSUPPORTED_KEY];
+  if (unsupported.length) doc4[UNSUPPORTED_KEY] = unsupported;
+  return { ok: true, doc: doc4 };
 }
 function orderKeys(value2, keys) {
   return Object.fromEntries([
@@ -1116,7 +1130,8 @@ function serializeOrcadb(doc4) {
     }
     return ordered;
   });
-  return JSON.stringify(orderKeys({ ...doc4, connections }, docKeys), null, 2) + "\n";
+  const { [UNSUPPORTED_KEY]: _unsupported, ...rest } = doc4;
+  return JSON.stringify(orderKeys({ ...rest, connections: [...connections, ...unsupportedConnections(doc4)] }, docKeys), null, 2) + "\n";
 }
 function equal(a5, b4) {
   if (a5 === b4) return true;
@@ -2243,6 +2258,17 @@ function Explorer({ services: services2, onAddConnection }) {
       event.preventDefault();
       setMenu({ x: event.clientX, y: event.clientY, node: node2 });
     }, onRetry: load, focusedId, setFocusedId }, node.id)) }),
+    (() => {
+      const unsupported = unsupportedConnections(doc.value);
+      if (!unsupported.length) return null;
+      const names = unsupported.map((item) => `${String(item.name)} (${String(item.driver)})`).join(", ");
+      return /* @__PURE__ */ a4("p", { class: "explorer-notice", role: "note", children: [
+        unsupported.length === 1 ? "1 connection needs" : `${unsupported.length} connections need`,
+        " a newer DB Explorer: ",
+        names,
+        ". It stays in the file unchanged."
+      ] });
+    })(),
     /* @__PURE__ */ a4("section", { class: "recent-query-section", children: [
       /* @__PURE__ */ a4("button", { type: "button", class: "recent-query-heading", "aria-expanded": recentOpen, onClick: () => setRecentOpen((value2) => !value2), children: [
         /* @__PURE__ */ a4("span", { children: "RECENT QUERIES" }),
