@@ -466,6 +466,9 @@ export function ConsoleTab(props: {
       elapsedMs: Math.max(0, Date.now() - (jobStartedAtRef.current || Date.now())),
       ok,
     }))
+    // Show the first result grid when a run succeeds; failures stay on Messages.
+    const firstRows = jobState.statements.find((statement) => statement.outcome?.kind === 'rows')
+    if (ok && firstRows?.outcome?.kind === 'rows') setActiveTab(firstRows.outcome.resultId)
   }, [jobState])
 
   return (
