@@ -30,13 +30,22 @@ function isDml(sql: string): boolean {
   return false
 }
 
-function rowQuery(connection: Connection, sql: string, options: ExecOptions, signal?: AbortSignal): Promise<ExecOutcome> {
+function rowQuery(
+  connection: Connection,
+  sql: string,
+  options: ExecOptions,
+  onLimit?: () => Promise<void>,
+  signal?: AbortSignal
+): Promise<ExecOutcome> {
   return new Promise((resolve, reject) => {
     let columns: Column[] | undefined
     let header: ResultSetHeader | undefined
     let firstResult = true
     let seenFields = false
     let truncated = false
+    let limitRequested = false
+    let limitInterrupt: Promise<void> | undefined
+    let settled = false
     const rows: RawValue[][] = []
     // The event API streams result packets without mysql2 accumulating the full result.
     const query = connection.query({ sql, rowsAsArray: true, values: options.params as QueryValues | undefined })
@@ -51,8 +60,11 @@ function rowQuery(connection: Connection, sql: string, options: ExecOptions, sig
         header = result as ResultSetHeader
       } else if (rows.length < options.maxRows) {
         rows.push(result.map(convertValue))
-      } else {
+      } else if (!limitRequested) {
         truncated = true
+        limitRequested = true
+        limitInterrupt = onLimit?.()
+        if (limitInterrupt) void limitInterrupt.catch(fail)
       }
     })
     function cleanup(): void {
@@ -60,7 +72,21 @@ function rowQuery(connection: Connection, sql: string, options: ExecOptions, sig
       connection.removeListener('end', disconnected)
       signal?.removeEventListener('abort', aborted)
     }
+    function finish(): void {
+      if (settled) return
+      settled = true
+      cleanup()
+      if (columns) resolve({ kind: 'rows', columns, rows, truncated })
+      else if (isDml(sql)) resolve({ kind: 'update', affected: header?.affectedRows ?? 0 })
+      else resolve({ kind: 'ok' })
+    }
+    function finishAfterLimitInterrupt(): void {
+      if (limitInterrupt) void limitInterrupt.then(finish, fail)
+      else finish()
+    }
     function fail(error: unknown): void {
+      if (settled) return
+      settled = true
       cleanup()
       reject(error)
     }
@@ -74,12 +100,14 @@ function rowQuery(connection: Connection, sql: string, options: ExecOptions, sig
     connection.once('error', fail)
     connection.once('end', disconnected)
     signal?.addEventListener('abort', aborted, { once: true })
-    query.on('error', fail)
+    query.on('error', error => {
+      const errno = (error as { errno?: number } | null)?.errno
+      if (limitRequested && errno === 1317) finishAfterLimitInterrupt()
+      else fail(error)
+    })
     query.on('end', () => {
-      cleanup()
-      if (columns) resolve({ kind: 'rows', columns, rows, truncated })
-      else if (isDml(sql)) resolve({ kind: 'update', affected: header?.affectedRows ?? 0 })
-      else resolve({ kind: 'ok' })
+      if (limitRequested) finishAfterLimitInterrupt()
+      else finish()
     })
   })
 }
@@ -107,8 +135,7 @@ class MysqlSession implements Session {
     const running: RunningQuery = { finished: false, cancelled: false, abort: new AbortController() }
     this.active = running
     try {
-      const outcome = await rowQuery(this.connection, sql, options, running.abort.signal)
-      running.finished = true
+      const outcome = await rowQuery(this.connection, sql, options, () => this.requestInterrupt(running), running.abort.signal)
       await running.cancellation?.catch(() => {})
       // MySQL may return SLEEP's value 1 when KILL QUERY interrupts it.
       if (running.cancelled) throw Object.assign(new Error('Query execution was interrupted'), { errno: 1317 })
@@ -125,8 +152,13 @@ class MysqlSession implements Session {
   async cancel(): Promise<void> {
     const running = this.active
     if (!running || running.finished) return
+    running.cancelled = true
+    await this.requestInterrupt(running)
+  }
+
+  private requestInterrupt(running: RunningQuery): Promise<void> {
     if (!running.cancellation) running.cancellation = this.interrupt(running)
-    await running.cancellation
+    return running.cancellation
   }
 
   private async interrupt(running: RunningQuery): Promise<void> {
@@ -138,7 +170,6 @@ class MysqlSession implements Session {
       const id = this.connection.threadId
       if (!Number.isSafeInteger(id) || id < 0) throw new Error('Invalid MySQL thread ID')
       await rowQuery(side, 'KILL QUERY ' + id, { maxRows: 0 })
-      running.cancelled = true
     } catch (error) {
       throw contextualError(error, this.target)
     } finally {

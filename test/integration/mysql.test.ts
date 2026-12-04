@@ -173,6 +173,21 @@ describe('MySQL 8.4 integration', { skip: process.env.DB_IT !== '1' }, () => {
     await assert.rejects(run('SELECT 1; SELECT 2'))
   })
 
+  test('interrupts large results at the row limit and reuses the session', { timeout: 8000 }, async () => {
+    const ctes = `WITH RECURSIVE a(n) AS (
+      SELECT 1 UNION ALL SELECT n + 1 FROM a WHERE n < 2000
+    ), b(n) AS (
+      SELECT 1 UNION ALL SELECT n + 1 FROM b WHERE n < 2000
+    )`
+    assert.deepEqual(rows(await run(ctes + ' SELECT /*+ SET_VAR(cte_max_recursion_depth=2000) */ COUNT(*) FROM a CROSS JOIN b')).rows, [['4000000']])
+    const start = Date.now()
+    const result = rows(await run(ctes + ` SELECT /*+ SET_VAR(cte_max_recursion_depth=2000) */ a.n, REPEAT(CONCAT(a.n, ':', b.n, ':'), 64) AS payload FROM a CROSS JOIN b`, undefined, 10))
+    assert.equal(result.rows.length, 10)
+    assert.equal(result.truncated, true)
+    assert.ok(Date.now() - start < 2000)
+    assert.deepEqual(rows(await run('SELECT 1')).rows, [['1']])
+  })
+
   test('pages and counts each filter, LIKE literals, all-column search, WHERE, sort and offset', async () => {
     const columns = (await mysql.introspect.columns(session, ref)).columns
     const base: TableQuery = { ...ref, columns, sort: [{ column: 'id', dir: 'asc' }], filters: [] }
