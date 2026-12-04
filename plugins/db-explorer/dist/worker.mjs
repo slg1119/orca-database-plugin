@@ -1119,6 +1119,20 @@ var transactions = /* @__PURE__ */ new Set(["BEGIN", "COMMIT", "ROLLBACK", "SAVE
 var dml = /* @__PURE__ */ new Set(["INSERT", "UPDATE", "DELETE", "MERGE"]);
 var writes = /* @__PURE__ */ new Set([...dml, "REPLACE", "CALL", "EXEC", "EXECUTE", "DO", "COPY", "LOAD"]);
 var ddl = /* @__PURE__ */ new Set(["CREATE", "ALTER", "DROP", "TRUNCATE", "RENAME", "GRANT", "REVOKE", "COMMENT"]);
+var pgReadOnlySettings = /* @__PURE__ */ new Set([
+  "TRANSACTION_READ_ONLY",
+  "DEFAULT_TRANSACTION_READ_ONLY",
+  '"TRANSACTION_READ_ONLY"',
+  '"DEFAULT_TRANSACTION_READ_ONLY"'
+]);
+var mysqlReadOnlySettings = /* @__PURE__ */ new Set([
+  "TRANSACTION_READ_ONLY",
+  "TX_READ_ONLY",
+  '"TRANSACTION_READ_ONLY"',
+  '"TX_READ_ONLY"',
+  "`TRANSACTION_READ_ONLY`",
+  "`TX_READ_ONLY`"
+]);
 function tokensOf(text, dialect) {
   const tokens = [];
   for (let i = 0; i < text.length; ) {
@@ -1129,6 +1143,30 @@ function tokensOf(text, dialect) {
     i = token.end;
   }
   return withoutLeadingParens(tokens);
+}
+function postgresSetConfigUnlocks(text) {
+  const tokens = [];
+  for (let i = 0; i < text.length; ) {
+    const token = scanToken(text, i, "postgres");
+    if (token.kind !== "space" && token.kind !== "comment") {
+      tokens.push({ text: text.slice(i, token.end), kind: token.kind });
+    }
+    i = token.end;
+  }
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    const quotedIdentifier = token.kind === "quoted" && token.text.startsWith('"') ? token.text.slice(1, -1).replaceAll('""', '"') : null;
+    if (token.kind !== "word" && quotedIdentifier === null) continue;
+    if ((quotedIdentifier ?? token.text).toLowerCase() !== "set_config" || tokens[i + 1]?.text !== "(") continue;
+    const firstArg = tokens[i + 2];
+    if (!firstArg) return true;
+    const raw = firstArg.text;
+    const stringLiteral = firstArg.kind === "quoted" && (raw.startsWith("'") || /^[eE]'/.test(raw) || raw.startsWith("$") && raw.indexOf("$", 1) > 0);
+    if (!stringLiteral) return true;
+    if (raw.toLowerCase().includes("transaction_read_only")) return true;
+    if (tokens[i + 3]?.text !== ",") return true;
+  }
+  return false;
 }
 function withoutLeadingParens(tokens) {
   let i = 0;
@@ -1223,21 +1261,14 @@ function isDangerous(text, dialect) {
   }
   return null;
 }
-function setsOff(tokens, index, allowTo) {
-  const operator = tokens[index];
-  const value = tokens[index + 1] ?? "";
-  return (operator === "=" || allowTo && operator === "TO") && ["OFF", "FALSE", "0", "'OFF'", "'FALSE'", "'0'"].includes(value);
-}
 function postgresUnlocks(tokens) {
   if (tokens[0] === "RESET") {
-    if (["ALL", "ROLE", "DEFAULT_TRANSACTION_READ_ONLY", '"DEFAULT_TRANSACTION_READ_ONLY"'].includes(tokens[1] ?? "")) return true;
+    if (tokens[1] === "ALL" || tokens[1] === "ROLE" || pgReadOnlySettings.has(tokens[1] ?? "")) return true;
     if (startsWith(tokens, "RESET", "SESSION", "AUTHORIZATION")) return true;
   }
   if (tokens[0] === "SET") {
     const index = ["SESSION", "LOCAL"].includes(tokens[1] ?? "") ? 2 : 1;
-    if (["DEFAULT_TRANSACTION_READ_ONLY", '"DEFAULT_TRANSACTION_READ_ONLY"'].includes(tokens[index] ?? "")) {
-      return setsOff(tokens, index + 1, true);
-    }
+    if (pgReadOnlySettings.has(tokens[index] ?? "")) return true;
   }
   return containsPair(tokens, "READ", "WRITE") && (startsWith(tokens, "SET", "SESSION", "CHARACTERISTICS", "AS", "TRANSACTION") || startsWith(tokens, "SET", "TRANSACTION") || startsWith(tokens, "START", "TRANSACTION") || tokens[0] === "BEGIN");
 }
@@ -1249,14 +1280,14 @@ function mysqlUnlocks(tokens) {
       index++;
       if (tokens[index] === ".") index++;
     }
-    if (tokens[index] === "TRANSACTION_READ_ONLY") return setsOff(tokens, index + 1, false);
+    if (mysqlReadOnlySettings.has(tokens[index] ?? "")) return true;
     if (tokens[index] === "TRANSACTION") return containsPair(tokens.slice(index + 1), "READ", "WRITE");
   }
   return startsWith(tokens, "START", "TRANSACTION") && containsPair(tokens, "READ", "WRITE");
 }
 function unlocksWrites(text, dialect) {
   const tokens = tokensOf(text, dialect);
-  if (dialect === "postgres") return postgresUnlocks(tokens);
+  if (dialect === "postgres") return postgresSetConfigUnlocks(text) || postgresUnlocks(tokens);
   if (dialect === "mysql") return mysqlUnlocks(tokens);
   return startsWith(tokens, "SET", "TRANSACTION", "READ", "WRITE");
 }
@@ -1647,7 +1678,7 @@ async function loadDriver(id) {
     let module;
     switch (id) {
       case "postgres":
-        module = await import("./chunks/pg-H5JWIDU3.mjs");
+        module = await import("./chunks/pg-JWCXSTCL.mjs");
         break;
       case "mysql":
         module = await import("./chunks/mysql-YEUQU5OK.mjs");

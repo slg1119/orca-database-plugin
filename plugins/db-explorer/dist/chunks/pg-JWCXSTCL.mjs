@@ -5703,6 +5703,7 @@ function clientConfig(target) {
     database: target.database ?? "postgres",
     user: target.user,
     password: target.password,
+    ...target.readOnly ? { options: "-c default_transaction_read_only=on" } : {},
     ssl: sslOptions(target),
     sslnegotiation: "postgres",
     connectionTimeoutMillis: target.connectTimeoutMs,
