@@ -1827,10 +1827,14 @@ function describeDriverError(driver, error) {
     return { code: "driver", message: error instanceof Error ? error.message : String(error) };
   }
 }
+var MISSING_USER_MESSAGE = "The database user is not set on this machine. Open the connection settings and enter it under Personal";
 function mapDriverError(driver, error, options = { hasPassword: false }) {
   const info = describeDriverError(driver, error);
   if (info.code === "auth_failed" && !options.hasPassword) {
     return appError("needs_password", "Enter the database password and try again");
+  }
+  if (info.code === "auth_failed" && options.hasUser === false) {
+    return appError("invalid", `${MISSING_USER_MESSAGE} (${info.message})`);
   }
   const code = info.code === "auth_failed" ? "auth_failed" : info.code;
   const message = options.stage ? `${options.stage}: ${info.message}` : info.message;
@@ -2520,7 +2524,8 @@ var SessionManager = class {
         purpose
       },
       releaseTunnel,
-      hasPassword: password !== null
+      hasPassword: password !== null,
+      hasUser: Boolean(local.user?.trim())
     };
   }
   async ensureTunnel(conn, local, auth, password, passphrase) {
@@ -2575,11 +2580,13 @@ var SessionManager = class {
     let releaseTunnel = async () => {
     };
     let hasPassword = false;
+    let hasUser = true;
     let driver;
     try {
       const resolved = await this.makeTarget(conn, purpose, true);
       releaseTunnel = resolved.releaseTunnel;
       hasPassword = resolved.hasPassword;
+      hasUser = resolved.hasUser;
       driver = await loadDriver(conn.driver);
       const raw = await driver.open(resolved.target);
       let released = false;
@@ -2608,7 +2615,7 @@ var SessionManager = class {
       await releaseTunnel();
       this.state(conn.id, "error", error instanceof Error ? error.message : String(error));
       if (isTagged(error)) throw error;
-      if (driver) throw mapDriverError(driver, error, { hasPassword });
+      if (driver) throw mapDriverError(driver, error, { hasPassword, hasUser });
       throw error;
     }
   }
@@ -2786,7 +2793,7 @@ var SessionManager = class {
 };
 
 // src/worker/index.ts
-var VERSION = "1.2.2";
+var VERSION = "1.2.3";
 var currentContext;
 function activate(orca) {
   const credentials = createCredentials(orca);

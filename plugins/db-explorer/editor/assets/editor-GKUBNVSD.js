@@ -26711,7 +26711,7 @@ function TopToolbar({ onAddConnection }) {
       ] })
     ] }),
     /* @__PURE__ */ a4("label", { class: "toolbar-select schema-picker", children: /* @__PURE__ */ a4("select", { "aria-label": "Schema", value: consoleTools?.schema ?? (current?.kind === "table" || current?.kind === "ddl" ? current.schema : ""), disabled: !isConsole || !consoleTools?.schemas.length, onChange: (event) => consoleTools?.chooseSchema(event.currentTarget.value), children: [
-      !consoleTools?.schemas.length && /* @__PURE__ */ a4("option", { value: "", children: current?.kind === "table" || current?.kind === "ddl" ? current.schema : "Schema" }),
+      !consoleTools?.schemas.length && (current?.kind === "table" || current?.kind === "ddl" ? /* @__PURE__ */ a4("option", { value: current.schema, children: current.schema }) : /* @__PURE__ */ a4("option", { value: "", children: "Schema" })),
       consoleTools?.schemas.map((item) => /* @__PURE__ */ a4("option", { value: item.name, children: item.name }, item.name))
     ] }) }),
     conn?.readOnly ? /* @__PURE__ */ a4("span", { class: "toolbar-mode readonly", children: "Read only" }) : /* @__PURE__ */ a4("span", { class: "toolbar-mode", children: "Tx: Auto" }),
@@ -26829,6 +26829,11 @@ function EditorWorkspace({ onAddConnection, services: services2 }) {
     const View = tabViews[tab.kind];
     return View ? /* @__PURE__ */ a4(View, { tab, conn, services: services2, isActive: tab.id === activeId }) : null;
   }
+  const titleOf = (tab) => {
+    if (tab.kind !== "connection") return tab.title;
+    const name2 = connections.find((item) => item.id === tab.connId)?.name;
+    return name2 ? `Connection: ${name2}` : tab.title;
+  };
   return /* @__PURE__ */ a4("main", { class: "editor-workspace", children: [
     values.length > 0 && /* @__PURE__ */ a4("div", { class: "tab-strip", role: "tablist", "aria-label": "Open database views", children: [
       /* @__PURE__ */ a4("div", { class: "tab-list-scroll", children: values.map((tab) => /* @__PURE__ */ a4("div", { class: `tab-chip ${activeId === tab.id ? "active" : ""}`, role: "presentation", onAuxClick: (event) => {
@@ -26839,11 +26844,11 @@ function EditorWorkspace({ onAddConnection, services: services2 }) {
       }, children: [
         /* @__PURE__ */ a4("button", { type: "button", id: `tab-${tab.id}`, role: "tab", "aria-controls": `panel-${tab.id}`, "aria-selected": activeId === tab.id, onClick: () => {
           activeTabId.value = tab.id;
-        }, title: tab.title, children: [
+        }, title: titleOf(tab), children: [
           /* @__PURE__ */ a4("span", { class: `tab-kind tab-kind-${tab.kind}`, "aria-hidden": "true", children: tab.kind === "console" ? "\u203A_" : tab.kind === "table" ? "\u25A6" : tab.kind === "ddl" ? "{ }" : "\u2699" }),
-          /* @__PURE__ */ a4("span", { class: "tab-title", children: tab.title })
+          /* @__PURE__ */ a4("span", { class: "tab-title", children: titleOf(tab) })
         ] }),
-        /* @__PURE__ */ a4("button", { class: "tab-close", type: "button", "aria-label": `Close ${tab.title}`, title: isMacOSPlatform() ? "Close tab (\u21E7\u2318W)" : "Close tab (Ctrl+Shift+W)", onClick: (event) => {
+        /* @__PURE__ */ a4("button", { class: "tab-close", type: "button", "aria-label": `Close ${titleOf(tab)}`, title: isMacOSPlatform() ? "Close tab (\u21E7\u2318W)" : "Close tab (Ctrl+Shift+W)", onClick: (event) => {
           event.stopPropagation();
           closeAndFocus(tab.id);
         }, children: "\xD7" })
@@ -26865,7 +26870,7 @@ function EditorWorkspace({ onAddConnection, services: services2 }) {
         /* @__PURE__ */ a4("strong", { children: current.kind === "table" ? current.table : current.name })
       ] }),
       current.kind === "console" && /* @__PURE__ */ a4("strong", { children: current.title }),
-      current.kind === "connection" && /* @__PURE__ */ a4("strong", { children: current.title })
+      current.kind === "connection" && /* @__PURE__ */ a4("strong", { children: titleOf(current) })
     ] }),
     /* @__PURE__ */ a4("div", { class: "tab-content", children: values.length > 0 ? values.map((tab) => /* @__PURE__ */ a4("div", { class: "tab-panel", id: `panel-${tab.id}`, role: "tabpanel", "aria-labelledby": `tab-${tab.id}`, hidden: activeId !== tab.id, children: renderTab(tab) }, tab.id)) : connections.length === 0 ? /* @__PURE__ */ a4("div", { class: "welcome-state", children: [
       /* @__PURE__ */ a4("div", { class: "welcome-art", children: [
