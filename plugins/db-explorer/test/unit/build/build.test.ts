@@ -6,8 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { build } from 'esbuild'
-import { checkOutputs, workerOptions } from '../../../build.mjs'
+import { checkOutputs } from '../../../build.mjs'
 
 const pluginRoot = fileURLToPath(new URL('../../../', import.meta.url))
 
@@ -53,11 +52,16 @@ test('worker registers app.ping and responds without installed dependencies', (t
   assert.deepEqual(JSON.parse(answer), { ok: true, version: '0.1.0' })
 })
 
-test('worker options emit an independently loadable dynamic-import chunk', async (t) => {
+test('worker options emit an independently loadable dynamic-import chunk', (t) => {
   const root = temporaryDirectory(t)
   writeFileSync(join(root, 'entry.ts'), "export async function load() { return (await import('./lazy.ts')).value }")
   writeFileSync(join(root, 'lazy.ts'), "export const value = 'lazy chunk'")
-  await build({ ...workerOptions(root), entryPoints: ['entry.ts'] })
+  // Orca's test loader only resolves bare npm imports in the standalone build process.
+  execFileSync(process.execPath, ['--input-type=module', '-e', `
+    import { build } from 'esbuild'
+    import { workerOptions } from './build.mjs'
+    await build({ ...workerOptions(${JSON.stringify(root)}), entryPoints: ['entry.ts'] })
+  `], { cwd: pluginRoot, encoding: 'utf8', timeout: 60_000 })
 
   const chunks = readdirSync(join(root, 'dist/chunks'))
   assert.equal(chunks.length, 1)
