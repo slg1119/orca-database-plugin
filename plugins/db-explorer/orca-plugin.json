@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "db-explorer",
   "name": "DB Explorer",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "execution": "trusted-worker",
   "description": "Browse and query PostgreSQL, MySQL and Oracle databases in an Orca tab: schema tree, SQL consoles, result grid, TLS and SSH tunnels.",
   "author": {
@@ -13,6 +13,32 @@
   "repository": "https://github.com/slg1119/orca-database-plugin",
   "homepage": "https://github.com/slg1119/orca-database-plugin",
   "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "DB Explorer in Orca: a PostgreSQL schema tree beside the orders table grid"
+  },
+  "screenshots": [
+    {
+      "path": "assets/screenshots/table-dark.png",
+      "alt": "Schema tree expanded to the orders table, with its rows in a paged grid",
+      "caption": "Browse schemas and page through tables"
+    },
+    {
+      "path": "assets/screenshots/console-dark.png",
+      "alt": "SQL console with a revenue query result and a selected range summed in the status line",
+      "caption": "Run SQL and aggregate selected cells"
+    },
+    {
+      "path": "assets/screenshots/console-light.png",
+      "alt": "The same SQL console and result grid in the light theme",
+      "caption": "Follows Orca light and dark themes"
+    },
+    {
+      "path": "assets/screenshots/connection-light.png",
+      "alt": "Connection form split into shared settings and personal credentials",
+      "caption": "Shared settings in the file, credentials in your keychain"
+    }
+  ],
   "license": "MIT",
   "engines": {
     "orca": ">=1.4.248"
