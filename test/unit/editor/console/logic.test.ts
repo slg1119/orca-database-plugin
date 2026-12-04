@@ -62,7 +62,7 @@ test('runQueryWithConfirmation confirms once and returns read_only without retry
   assert.deepEqual(result, { kind: 'started', jobId: 'j2' })
   assert.deepEqual(calls, [{ confirmed: false }, { confirmed: true }])
   assert.equal(confirmCalls[0]?.danger, true)
-  assert.match(confirmCalls[0]?.message ?? '', /DROP TABLE users/)
+  assert.match(confirmCalls[0]?.message ?? '', /• DROP TABLE users/)
 
   let retryCount = 0
   const blocked = await runQueryWithConfirmation(
