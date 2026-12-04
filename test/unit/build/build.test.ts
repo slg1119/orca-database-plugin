@@ -49,7 +49,7 @@ test('worker registers app.ping and responds without installed dependencies', (t
     env: { ...process.env, NODE_PATH: '' },
     timeout: 10_000
   })
-  assert.deepEqual(JSON.parse(answer), { ok: true, version: '1.2.3' })
+  assert.deepEqual(JSON.parse(answer), { ok: true, version: '1.2.4' })
 })
 
 test('worker options emit an independently loadable dynamic-import chunk', (t) => {
@@ -310,7 +310,7 @@ test('notices include bundled scoped and transitive packages with license text o
   const zeta = join(alpha, 'node_modules/zeta')
   mkdirSync(zeta, { recursive: true })
   writeFileSync(join(alpha, 'package.json'), JSON.stringify({
-    name: '@fixture/alpha', version: '1.2.3', type: 'module', main: 'index.js'
+    name: '@fixture/alpha', version: '1.2.4', type: 'module', main: 'index.js'
   }))
   writeFileSync(join(alpha, 'index.js'), "import 'zeta'; console.log('alpha')")
   writeFileSync(join(alpha, 'LICENCE.md'), 'Fixture alpha license\n')
