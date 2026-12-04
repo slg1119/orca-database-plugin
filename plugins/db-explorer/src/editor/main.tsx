@@ -17,11 +17,6 @@ function setTheme(colorScheme: 'light' | 'dark') {
 
 function noteOpenedWorkspace(): void {
   void (async () => {
-    const loaded = await orca.document!.get()
-    if (loaded.content.kind !== 'text') throw new Error('Database workspace must be a text document')
-    const bytes = new TextEncoder().encode(loaded.content.text)
-    const digest = await crypto.subtle.digest('SHA-256', bytes)
-    const sha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
     let workspaceId: string | undefined
     if (orca.host.has('workspace.readContext')) {
       try {
@@ -30,6 +25,11 @@ function noteOpenedWorkspace(): void {
         console.warn('Could not read the focused workspace', error)
       }
     }
+    const loaded = await orca.document!.get()
+    if (loaded.content.kind !== 'text') throw new Error('Database workspace must be a text document')
+    const bytes = new TextEncoder().encode(loaded.content.text)
+    const digest = await crypto.subtle.digest('SHA-256', bytes)
+    const sha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
     await orca.plugin.request('workspace.noteOpened', {
       ...(workspaceId ? { workspaceId } : {}),
       sha256,

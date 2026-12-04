@@ -46,6 +46,9 @@
   "pluginApi": 1,
   "main": "dist/worker.mjs",
   "contributes": {
+    "events": [
+      { "on": "workspace.changed" }
+    ],
     "customEditors": [
       {
         "id": "orcadb",
