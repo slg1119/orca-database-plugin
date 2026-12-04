@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { build } from 'esbuild'
-import { workerOptions } from '../../../build.mjs'
+import { checkOutputs, workerOptions } from '../../../build.mjs'
 
 const pluginRoot = fileURLToPath(new URL('../../../', import.meta.url))
 
@@ -113,4 +113,35 @@ test('dev build loads the mock before the editor and production removes dev outp
   runBuild(root, '--dev')
   assert.equal(existsSync(join(root, 'editor/dev.html')), false)
   assert.equal(existsSync(join(root, 'editor/dev-assets')), false)
+})
+
+test('build rejects string-code calls in editor bundles', (t) => {
+  const root = copyProject(t)
+  for (const expression of ["eval('1')", "new Function('return 1')()", "Function('return 1')()"]) {
+    writeFileSync(join(root, 'src/editor/main.tsx'), `document.title = String(${expression})`)
+    const result = spawnSync(process.execPath, ['build.mjs'], { cwd: root, encoding: 'utf8', timeout: 60_000 })
+    assert.equal(result.status, 1, expression)
+    assert.match(result.stderr, /Forbidden string-code call in editor output/)
+  }
+})
+
+test('build rejects editor output at or above 10 MiB', (t) => {
+  const root = copyProject(t)
+  writeFileSync(join(root, 'src/editor/styles.css'), ' '.repeat(10 * 1024 * 1024))
+  const result = spawnSync(process.execPath, ['build.mjs'], { cwd: root, encoding: 'utf8', timeout: 60_000 })
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /Editor output must be smaller than 10 MiB/)
+})
+
+test('output checks reject native binaries in either bundle directory', (t) => {
+  const root = temporaryDirectory(t)
+  const directories = ['dist/chunks', 'editor/assets']
+  for (const directory of directories) mkdirSync(join(root, directory), { recursive: true })
+  for (const directory of directories) {
+    const path = join(root, directory)
+    const binary = join(path, 'module.node')
+    writeFileSync(binary, Buffer.from([0]))
+    assert.throws(() => checkOutputs(root), /Native binary is not allowed/)
+    rmSync(binary)
+  }
 })

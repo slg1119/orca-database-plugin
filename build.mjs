@@ -1,6 +1,6 @@
 import { build } from 'esbuild'
-import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { join, relative, resolve, sep } from 'node:path'
+import { existsSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { extname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const pluginRoot = fileURLToPath(new URL('.', import.meta.url))
@@ -76,6 +76,47 @@ ${scripts.map((script) => `<script type="module" src="${script}"></script>`).joi
 `
 }
 
+/** @param {string} directory @returns {string[]} */
+function filesIn(directory) {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(directory, entry.name)
+    return entry.isDirectory() ? filesIn(path) : [path]
+  })
+}
+
+/** @param {string} root */
+export function checkOutputs(root = pluginRoot) {
+  const editorRoot = join(root, 'editor')
+  const distFiles = filesIn(join(root, 'dist'))
+  const editorFiles = filesIn(editorRoot)
+  for (const file of [...distFiles, ...editorFiles]) {
+    if (extname(file).toLowerCase() === '.node') {
+      throw new Error(`Native binary is not allowed: ${relative(root, file)}`)
+    }
+  }
+
+  for (const file of editorFiles) {
+    if (['.js', '.mjs', '.cjs', '.html'].includes(extname(file)) &&
+        /\b(?:eval|Function)\s*\(/.test(readFileSync(file, 'utf8'))) {
+      throw new Error(`Forbidden string-code call in editor output: ${relative(root, file)}`)
+    }
+  }
+
+  const productionFiles = editorFiles.filter((file) =>
+    file !== join(editorRoot, 'dev.html') && !file.startsWith(join(editorRoot, 'dev-assets') + sep)
+  )
+  const variants = [productionFiles]
+  if (existsSync(join(editorRoot, 'dev.html'))) {
+    variants.push(editorFiles.filter((file) => file !== join(editorRoot, 'index.html')))
+  }
+  for (const files of variants) {
+    const bytes = files.reduce((total, file) => total + statSync(file).size, 0)
+    if (bytes >= 10 * 1024 * 1024) {
+      throw new Error(`Editor output must be smaller than 10 MiB (got ${bytes} bytes)`)
+    }
+  }
+}
+
 async function buildPlugin() {
   rmSync(join(pluginRoot, 'dist'), { recursive: true, force: true })
   rmSync(join(pluginRoot, 'editor'), { recursive: true, force: true })
@@ -94,8 +135,15 @@ async function buildPlugin() {
     })
     writeFileSync(join(pluginRoot, 'editor/dev.html'), editorHtml([editorScript(mock, mockEntry), editorEntry]))
   }
+  checkOutputs()
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  await buildPlugin()
+if (process.argv[1] && existsSync(process.argv[1]) &&
+    realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  try {
+    await buildPlugin()
+  } catch (error) {
+    console.error('Build failed:', error instanceof Error ? error.message : String(error))
+    process.exitCode = 1
+  }
 }
