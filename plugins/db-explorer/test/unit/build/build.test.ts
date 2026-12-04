@@ -49,7 +49,7 @@ test('worker registers app.ping and responds without installed dependencies', (t
     env: { ...process.env, NODE_PATH: '' },
     timeout: 10_000
   })
-  assert.deepEqual(JSON.parse(answer), { ok: true, version: '1.5.1' })
+  assert.deepEqual(JSON.parse(answer), { ok: true, version: '1.5.2' })
 })
 
 test('worker options emit an independently loadable dynamic-import chunk', (t) => {
