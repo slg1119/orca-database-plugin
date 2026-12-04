@@ -3,18 +3,39 @@ import { DEFAULT_PORTS, type ConnectionConfig, type DriverId } from '../../share
 export type ConnectionErrors = Partial<Record<'name' | 'host' | 'port' | 'database' | 'sshHost' | 'sshPort', string>>
 
 export function changeDriver(conn: ConnectionConfig, driver: DriverId): ConnectionConfig {
-  const port = conn.port === DEFAULT_PORTS[conn.driver] ? DEFAULT_PORTS[driver] : conn.port
-  return { ...conn, driver, port }
+  if (driver === 'sqlite') {
+    const changed: ConnectionConfig = { ...conn, driver, file: conn.file ?? '' }
+    delete changed.host
+    delete changed.port
+    delete changed.database
+    delete changed.connectString
+    delete changed.oracle
+    delete changed.tls
+    delete changed.ssh
+    return changed
+  }
+  const previousPort = DEFAULT_PORTS[conn.driver]
+  const nextPort = DEFAULT_PORTS[driver]!
+  const changed: ConnectionConfig = { ...conn, driver, host: conn.host ?? 'localhost', port: conn.port ?? nextPort }
+  delete changed.file
+  if (previousPort !== undefined && conn.port === previousPort) changed.port = nextPort
+  if (driver === 'postgres' && !changed.database) changed.database = 'postgres'
+  if (driver === 'oracle' && !changed.database) changed.database = undefined
+  return changed
 }
 
 export function validateConnection(conn: ConnectionConfig): ConnectionErrors {
   const errors: ConnectionErrors = {}
   if (!conn.name.trim()) errors.name = 'Name is required'
-  if (!conn.host.trim() && !conn.connectString?.trim()) errors.host = 'Host is required'
-  if (!Number.isInteger(conn.port) || conn.port < 1 || conn.port > 65535) errors.port = 'Port must be an integer from 1 to 65535'
-  if (conn.driver === 'postgres' && !conn.database?.trim()) errors.database = 'Database is required'
-  if (conn.driver === 'oracle' && !conn.database?.trim() && !conn.connectString?.trim()) errors.database = 'Service name is required'
-  if (conn.ssh && !conn.ssh.host.trim()) errors.sshHost = 'SSH host is required'
-  if (conn.ssh && (!Number.isInteger(conn.ssh.port) || conn.ssh.port < 1 || conn.ssh.port > 65535)) errors.sshPort = 'SSH port must be an integer from 1 to 65535'
+  if (conn.driver === 'sqlite') {
+    if (!conn.file?.trim()) errors.database = 'Database file is required'
+  } else {
+    if (!conn.host?.trim() && !conn.connectString?.trim()) errors.host = 'Host is required'
+    if (!Number.isInteger(conn.port) || conn.port! < 1 || conn.port! > 65535) errors.port = 'Port must be an integer from 1 to 65535'
+    if (conn.driver === 'postgres' && !conn.database?.trim()) errors.database = 'Database is required'
+    if (conn.driver === 'oracle' && !conn.database?.trim() && !conn.connectString?.trim()) errors.database = 'Service name is required'
+    if (conn.ssh && !conn.ssh.host.trim()) errors.sshHost = 'SSH host is required'
+    if (conn.ssh && (!Number.isInteger(conn.ssh.port) || conn.ssh.port < 1 || conn.ssh.port > 65535)) errors.sshPort = 'SSH port must be an integer from 1 to 65535'
+  }
   return errors
 }

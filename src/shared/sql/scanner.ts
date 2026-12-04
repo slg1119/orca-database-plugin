@@ -1,4 +1,4 @@
-export type Dialect = 'postgres' | 'mysql' | 'oracle'
+export type Dialect = 'postgres' | 'mysql' | 'oracle' | 'sqlite'
 
 type TokenKind = 'space' | 'comment' | 'word' | 'quoted' | 'symbol'
 type Token = { kind: TokenKind; end: number }
@@ -43,6 +43,11 @@ function quotedEnd(sql: string, start: number, backslash: boolean): number {
   return sql.length
 }
 
+function bracketedEnd(sql: string, start: number): number {
+  const end = sql.indexOf(']', start + 1)
+  return end < 0 ? sql.length : end + 1
+}
+
 function lineEnd(sql: string, start: number): number {
   let i = start
   while (i < sql.length && sql[i] !== '\r' && sql[i] !== '\n') i++
@@ -78,6 +83,7 @@ export function scanToken(sql: string, start: number, dialect: Dialect, delimite
   const char = sql[start]!
   const mysql = dialect === 'mysql'
   const pg = dialect === 'postgres'
+  const sqlite = dialect === 'sqlite'
 
   if (isSpace(char)) {
     let end = start + 1
@@ -86,7 +92,7 @@ export function scanToken(sql: string, start: number, dialect: Dialect, delimite
   }
 
   if ((char === '-' && sql[start + 1] === '-'
-      && (!mysql || start + 2 === sql.length || isSpace(sql[start + 2])))
+      && (!mysql || sqlite || start + 2 === sql.length || isSpace(sql[start + 2])))
       || (mysql && char === '#')) {
     return { kind: 'comment', end: lineEnd(sql, start) }
   }
@@ -95,7 +101,9 @@ export function scanToken(sql: string, start: number, dialect: Dialect, delimite
     return { kind: 'comment', end: blockCommentEnd(sql, start, pg) }
   }
 
-  if (char === "'" || char === '"' || (mysql && char === '`')) {
+  if (sqlite && char === '[') return { kind: 'quoted', end: bracketedEnd(sql, start) }
+
+  if (char === "'" || char === '"' || ((mysql || sqlite) && char === '`')) {
     return { kind: 'quoted', end: quotedEnd(sql, start, mysql && char !== '`') }
   }
 

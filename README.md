@@ -5,7 +5,7 @@
 <h1 align="center">DB Explorer</h1>
 
 <p align="center">
-  <strong>PostgreSQL · MySQL · Oracle, inside Orca.</strong><br>
+  <strong>PostgreSQL · MySQL · Oracle · SQLite, inside Orca.</strong><br>
   Schema tree, SQL consoles, result grids and a row inspector in one Orca tab.
 </p>
 
@@ -32,7 +32,8 @@ access and asks you to approve it first. Then:
 
 1. In Orca, choose **New file → New database workspace**, or click the **DB** button in the
    status bar.
-2. Add a connection, enter your user and password, and press **Test connection**.
+2. Add a connection, enter your user and password for a server database, or choose a SQLite
+   database file, then press **Test connection**.
 3. Expand the tree, double-click a table, or right-click a connection → **New console**.
 
 The workspace is a plain `.orcadb` file. It holds connection settings only, so it can be
@@ -75,6 +76,8 @@ committed and shared with your team.
   SQL editor and a results grid next to your terminals.
 - **DB button**: <kbd>⌘⇧D</kbd> or the status-bar **DB** button opens the workspace's database
   file in a new tab.
+- **SQLite**: open a file with `node:sqlite` in Orca's Node 24 worker. Relative paths are resolved
+  from the active Orca workspace root; `:memory:` creates a scratch database.
 
 ## Shortcuts
 
@@ -96,13 +99,14 @@ reopen the file.
 
 | Saved in the `.orcadb` file (safe to commit) | Kept only on your machine |
 | --- | --- |
-| Name, driver, host, port, database or service | Database user |
+| Name, driver, host, port, database or service, SQLite file path | Database user |
 | Color, read-only flag, schema filter | Password (OS keychain when available) |
 | TLS mode | CA certificate or Oracle wallet path |
 | SSH host and port | SSH user, auth method, key path, password or passphrase |
 
 Each teammate enters their own user and password once. If authentication fails because no
 user is set, DB Explorer says so instead of trying to log in as your OS account.
+SQLite connections use no database user or password.
 
 ## Opening the workspace from the DB button
 
@@ -127,6 +131,9 @@ Remote and WSL workspaces switch to the workspace that holds the file instead.
 - Oracle Thin cancellation can wait for `DBMS_SESSION.SLEEP` to finish.
 - MySQL does not report a syntax-error position, so the editor cannot mark the failing
   character.
+- SQLite cancellation takes effect between row batches; one long-running SQLite step cannot be
+  interrupted. SQLite uses Node's built-in `node:sqlite` and does not need a native plugin
+  dependency.
 
 ## Development
 

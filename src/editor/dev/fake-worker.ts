@@ -253,7 +253,7 @@ function chunkText(text: string, maxBytes = 500_000): string[] {
 }
 
 fakeWorkerHandlers.set('app.ping', () => ({ ok: true, version: '1.2.4-dev' }))
-fakeWorkerHandlers.set('conn.test', ({ conn }: { conn: ConnectionConfig }) => ({ serverVersion: `${conn.driver === 'mysql' ? 'MySQL 8.4.0' : conn.driver === 'oracle' ? 'Oracle Database' : 'PostgreSQL 16.2'} (mock)`, latencyMs: 23 }))
+fakeWorkerHandlers.set('conn.test', ({ conn }: { conn: ConnectionConfig }) => ({ serverVersion: `${conn.driver === 'mysql' ? 'MySQL 8.4.0' : conn.driver === 'oracle' ? 'Oracle Database' : conn.driver === 'sqlite' ? 'SQLite' : 'PostgreSQL 16.2'} (mock)`, latencyMs: 23 }))
 fakeWorkerHandlers.set('conn.getLocal', ({ connId }: { connId: string }) => {
   const secrets = secretValues.get(connId) ?? {}
   return { local: localValues.get(connId) ?? { user: 'demo' }, hasPassword: Boolean(secrets.password), hasSshPassword: Boolean(secrets.sshPassword), hasSshPassphrase: Boolean(secrets.sshPassphrase), secretsProtection: 'os-keyring' }
@@ -277,13 +277,13 @@ fakeWorkerHandlers.set('conn.setSessionPassword', ({ connId, password, save }: {
 })
 fakeWorkerHandlers.set('conn.disconnect', () => null)
 fakeWorkerHandlers.set('conn.forget', ({ connId }: { connId: string }) => { localValues.delete(connId); secretValues.delete(connId); return null })
-fakeWorkerHandlers.set('meta.schemas', ({ conn }: { conn: ConnectionConfig }) => ({ schemas: schemaMap[conn.driver] ?? schemaMap.postgres, current: conn.driver === 'mysql' ? conn.database ?? null : conn.driver === 'oracle' ? 'APP' : 'public' }))
+fakeWorkerHandlers.set('meta.schemas', ({ conn }: { conn: ConnectionConfig }) => ({ schemas: schemaMap[conn.driver] ?? schemaMap.postgres, current: conn.driver === 'mysql' ? conn.database ?? null : conn.driver === 'oracle' ? 'APP' : conn.driver === 'sqlite' ? 'main' : 'public' }))
 fakeWorkerHandlers.set('meta.objects', ({ schema }: { schema: string }) => objectMap(schema))
 fakeWorkerHandlers.set('meta.columns', () => ({ columns, indexes, foreignKeys }))
 fakeWorkerHandlers.set('meta.ddl', ({ schema, name, kind }: { schema: string; name: string; kind: ObjectKind }) => ({ ddl: ddlFor(schema, name, kind) }))
 fakeWorkerHandlers.set('meta.completion', () => ({ schemas: { public: { users: columns.map(column => column.name) }, billing: { invoices: ['id', 'email', 'created_at'] } } }))
 fakeWorkerHandlers.set('console.open', ({ conn, consoleId }: { conn: ConnectionConfig; consoleId: string }) => {
-  const defaultSchema = conn.driver === 'mysql' ? conn.database ?? 'analytics' : conn.driver === 'oracle' ? 'APP' : 'public'
+  const defaultSchema = conn.driver === 'mysql' ? conn.database ?? 'analytics' : conn.driver === 'oracle' ? 'APP' : conn.driver === 'sqlite' ? 'main' : 'public'
   const currentSchema = consoleSchemas.get(consoleId) ?? defaultSchema
   consoleSchemas.set(consoleId, currentSchema)
   return { currentSchema }

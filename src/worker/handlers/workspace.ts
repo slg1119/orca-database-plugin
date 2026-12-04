@@ -81,9 +81,12 @@ function panelConnection(connection: ConnectionConfig): ConnectionConfig {
   const safe: ConnectionConfig = {
     id: connection.id,
     name: connection.name,
-    driver: connection.driver,
-    host: connection.host,
-    port: connection.port
+    driver: connection.driver
+  }
+  if (connection.driver === 'sqlite') safe.file = connection.file
+  else {
+    safe.host = connection.host
+    safe.port = connection.port
   }
   if (typeof connection.database === 'string') safe.database = connection.database
   if (typeof connection.connectString === 'string') safe.connectString = connection.connectString

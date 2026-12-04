@@ -9,7 +9,7 @@ import { changeDriver, validateConnection } from './form-model.ts'
 import { SchemaFilter } from './SchemaFilter.tsx'
 
 const drivers: { id: DriverId; label: string }[] = [
-  { id: 'postgres', label: 'PostgreSQL' }, { id: 'mysql', label: 'MySQL' }, { id: 'oracle', label: 'Oracle' }
+  { id: 'postgres', label: 'PostgreSQL' }, { id: 'mysql', label: 'MySQL' }, { id: 'oracle', label: 'Oracle' }, { id: 'sqlite', label: 'SQLite' }
 ]
 const colors = ['red', 'orange', 'yellow', 'green', 'blue', 'purple'] as const
 
@@ -33,6 +33,17 @@ export function ConnectionForm(props: { tab: Extract<TabState, { kind: 'connecti
   const disabled = readOnlyDoc.value
 
   useEffect(() => {
+    if (conn.driver === 'sqlite') {
+      setLocal({})
+      setPassword('')
+      setClearPassword(false)
+      setSshPassword('')
+      setKeyPassphrase('')
+      setHasPassword(false)
+      setHasSshPassword(false)
+      setHasSshPassphrase(false)
+      return
+    }
     let alive = true
     void services.request('conn.getLocal', { connId: conn.id }).then(result => {
       if (!alive) return
@@ -43,10 +54,14 @@ export function ConnectionForm(props: { tab: Extract<TabState, { kind: 'connecti
       setProtection(result.secretsProtection)
     }).catch(error => services.notify(`Could not load personal settings: ${String(error)}`, 'error'))
     return () => { alive = false }
-  }, [conn.id])
+  }, [conn.id, conn.driver])
 
   function updateShared(patch: Partial<ConnectionConfig>) {
     updateDoc(draft => ({ ...draft, connections: draft.connections.map(item => item.id === conn.id ? { ...item, ...patch } : item) }))
+  }
+
+  function replaceConnection(next: ConnectionConfig) {
+    updateDoc(draft => ({ ...draft, connections: draft.connections.map(item => item.id === conn.id ? next : item) }))
   }
 
   function updateLocal(patch: Partial<LocalOverrides>) {
@@ -82,7 +97,7 @@ export function ConnectionForm(props: { tab: Extract<TabState, { kind: 'connecti
     setBusy(true)
     setTestResult(null)
     try {
-      if (password) await services.request('conn.setSessionPassword', { connId: conn.id, password, save: protection === 'os-keyring' })
+      if (conn.driver !== 'sqlite' && password) await services.request('conn.setSessionPassword', { connId: conn.id, password, save: protection === 'os-keyring' })
       const result = await services.withPassword(conn, () => services.request('conn.test', { conn }))
       setTestResult(`${result.serverVersion} · ${result.latencyMs} ms`)
       const schemaResult = await services.withPassword(conn, () => services.request('meta.schemas', { conn }))
@@ -112,12 +127,14 @@ export function ConnectionForm(props: { tab: Extract<TabState, { kind: 'connecti
         <h2 id="shared-settings-title">Shared — saved in this .orcadb file</h2>
         <div class="form-grid">
           <label>Name<input value={conn.name} disabled={disabled} onInput={event => updateShared({ name: value(event) })} />{errors.name && <small class="field-error">{errors.name}</small>}</label>
-          <label>Driver<select value={conn.driver} disabled={disabled} onChange={event => updateShared(changeDriver(conn, value(event) as DriverId))}>
+          <label>Driver<select value={conn.driver} disabled={disabled} onChange={event => replaceConnection(changeDriver(conn, value(event) as DriverId))}>
             {drivers.map(driver => <option value={driver.id} key={driver.id}>{driver.label}</option>)}
           </select></label>
-          <label>Host<input value={conn.host} disabled={disabled} onInput={event => updateShared({ host: value(event) })} />{errors.host && <small class="field-error">{errors.host}</small>}</label>
-          <label>Port<input type="number" min="1" max="65535" value={conn.port} disabled={disabled} onInput={event => updateShared({ port: Number(value(event)) })} />{errors.port && <small class="field-error">{errors.port}</small>}</label>
-          <label>{conn.driver === 'oracle' ? 'Service name' : 'Database'}<input value={conn.database ?? ''} disabled={disabled} onInput={event => updateShared({ database: value(event) || undefined })} />{errors.database && <small class="field-error">{errors.database}</small>}</label>
+          {conn.driver === 'sqlite' ? <label>Database file<input value={conn.file ?? ''} disabled={disabled} placeholder="./data.sqlite or :memory:" onInput={event => updateShared({ file: value(event) })} />{errors.database && <small class="field-error">{errors.database}</small>}</label> : <>
+            <label>Host<input value={conn.host ?? ''} disabled={disabled} onInput={event => updateShared({ host: value(event) })} />{errors.host && <small class="field-error">{errors.host}</small>}</label>
+            <label>Port<input type="number" min="1" max="65535" value={conn.port ?? ''} disabled={disabled} onInput={event => updateShared({ port: Number(value(event)) })} />{errors.port && <small class="field-error">{errors.port}</small>}</label>
+            <label>{conn.driver === 'oracle' ? 'Service name' : 'Database'}<input value={conn.database ?? ''} disabled={disabled} onInput={event => updateShared({ database: value(event) || undefined })} />{errors.database && <small class="field-error">{errors.database}</small>}</label>
+          </>}
           {conn.driver === 'oracle' && <>
             <label>Connect string<input value={conn.connectString ?? ''} disabled={disabled} placeholder="host:port/service" onInput={event => updateShared({ connectString: value(event) || undefined })} /></label>
             <label class="check-label"><input type="checkbox" checked={Boolean(conn.oracle?.sid)} disabled={disabled} onChange={event => updateShared({ oracle: { ...conn.oracle, sid: checked(event) } })} /> Treat service as SID</label>
@@ -126,17 +143,23 @@ export function ConnectionForm(props: { tab: Extract<TabState, { kind: 'connecti
             <option value="">None</option>{colors.map(color => <option value={color} key={color}>{color}</option>)}
           </select></label>
           <label class="check-label"><input type="checkbox" checked={Boolean(conn.readOnly)} disabled={disabled} onChange={event => updateShared({ readOnly: checked(event) })} /> Read only</label>
-          <label>TLS mode<select value={conn.tls?.mode ?? 'disable'} disabled={disabled} onChange={event => updateShared({ tls: { mode: value(event) as NonNullable<ConnectionConfig['tls']>['mode'] } })}>
-            {['disable', 'require', 'verify-ca', 'verify-full'].map(mode => <option key={mode}>{mode}</option>)}
-          </select></label>
-          <label class="check-label"><input type="checkbox" checked={conn.ssh !== undefined} disabled={disabled} onChange={event => updateShared({ ssh: checked(event) ? { host: '', port: 22 } : undefined })} /> Use SSH tunnel</label>
-          {conn.ssh && <>
+          {conn.driver !== 'sqlite' && <>
+            <label>TLS mode<select value={conn.tls?.mode ?? 'disable'} disabled={disabled} onChange={event => updateShared({ tls: { mode: value(event) as NonNullable<ConnectionConfig['tls']>['mode'] } })}>
+              {['disable', 'require', 'verify-ca', 'verify-full'].map(mode => <option key={mode}>{mode}</option>)}
+            </select></label>
+            <label class="check-label"><input type="checkbox" checked={conn.ssh !== undefined} disabled={disabled} onChange={event => updateShared({ ssh: checked(event) ? { host: '', port: 22 } : undefined })} /> Use SSH tunnel</label>
+          </>}
+          {conn.driver !== 'sqlite' && conn.ssh && <>
             <label>SSH host<input value={conn.ssh.host} disabled={disabled} onInput={event => updateShared({ ssh: { ...conn.ssh!, host: value(event) } })} />{errors.sshHost && <small class="field-error">{errors.sshHost}</small>}</label>
             <label>SSH port<input type="number" min="1" max="65535" value={conn.ssh.port} disabled={disabled} onInput={event => updateShared({ ssh: { ...conn.ssh!, port: Number(value(event)) } })} />{errors.sshPort && <small class="field-error">{errors.sshPort}</small>}</label>
           </>}
         </div>
       </section>
-      <section class="form-section" aria-labelledby="personal-settings-title">
+      {conn.driver === 'sqlite' && <div class="form-actions">
+        <button class="primary" type="button" disabled={busy || Object.keys(errors).length > 0} onClick={() => void testConnection()}>{busy ? 'Testing…' : 'Test connection'}</button>
+        <span class="test-result" role="status">{testResult}</span>
+      </div>}
+      {conn.driver !== 'sqlite' && <section class="form-section" aria-labelledby="personal-settings-title">
         <h2 id="personal-settings-title">Personal — only on this machine</h2>
         <div class="form-grid">
           <label>Database user<input autoComplete="username" value={local.user ?? ''} onInput={event => updateLocal({ user: value(event) })} /></label>
@@ -166,7 +189,7 @@ export function ConnectionForm(props: { tab: Extract<TabState, { kind: 'connecti
           <button type="button" disabled={busy} onClick={() => void savePersonal().then(() => services.notify('Personal settings saved')).catch(error => services.notify(String(error), 'error'))}>Save personal settings</button>
           <span class="test-result" role="status">{testResult}</span>
         </div>
-      </section>
+      </section>}
     </form>
     {schemas.length > 0 && <SchemaFilter schemas={schemas} selected={conn.schemas} disabled={disabled} onChange={schemas => updateShared({ schemas })} />}
     <p class="muted small">Shared settings are stored in this .orcadb file. Personal settings are stored locally.</p>

@@ -126,6 +126,20 @@ function classifyTokens(tokens: string[], dialect: Dialect): StatementKind {
   if (first === 'WITH') {
     return tokens.some((token) => dml.has(token)) ? 'write' : 'read'
   }
+  if (first === 'PRAGMA' && dialect === 'sqlite') {
+    if (tokens.includes('=')) return 'write'
+    const pragma = tokens[1]
+    const readWithoutArgument = new Set([
+      'DATABASE_LIST', 'COMPILE_OPTIONS', 'PAGE_COUNT', 'PAGE_SIZE', 'FREELIST_COUNT', 'ENCODING',
+      'FOREIGN_KEYS', 'QUERY_ONLY', 'USER_VERSION', 'SCHEMA_VERSION', 'APPLICATION_ID', 'JOURNAL_MODE'
+    ])
+    const readWithArgument = new Set([
+      'TABLE_INFO', 'TABLE_XINFO', 'INDEX_LIST', 'INDEX_INFO', 'INDEX_XINFO', 'FOREIGN_KEY_LIST',
+      'INTEGRITY_CHECK', 'QUICK_CHECK'
+    ])
+    if (tokens[2] === '(') return readWithArgument.has(pragma ?? '') ? 'read' : 'unknown'
+    return readWithoutArgument.has(pragma ?? '') ? 'read' : 'unknown'
+  }
   if (first === 'RESET') return dialect === 'mysql' ? 'write' : 'session'
   if (first === 'EXPLAIN') {
     if (dialect === 'oracle' && tokens[1] === 'PLAN') return 'write'
