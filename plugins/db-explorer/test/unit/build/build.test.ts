@@ -145,3 +145,56 @@ test('output checks reject native binaries in either bundle directory', (t) => {
     rmSync(binary)
   }
 })
+
+test('notices include bundled scoped and transitive packages with license text or field', (t) => {
+  const root = copyProject(t)
+  const alpha = join(root, 'src/worker/node_modules/@fixture/alpha')
+  const zeta = join(alpha, 'node_modules/zeta')
+  mkdirSync(zeta, { recursive: true })
+  writeFileSync(join(alpha, 'package.json'), JSON.stringify({
+    name: '@fixture/alpha', version: '1.2.3', type: 'module', main: 'index.js'
+  }))
+  writeFileSync(join(alpha, 'index.js'), "import 'zeta'; console.log('alpha')")
+  writeFileSync(join(alpha, 'LICENCE.md'), 'Fixture alpha license\n')
+  writeFileSync(join(zeta, 'package.json'), JSON.stringify({
+    name: 'zeta', version: '2.0.0', type: 'module', main: 'index.js', license: 'MIT'
+  }))
+  writeFileSync(join(zeta, 'index.js'), "console.log('zeta')")
+  const worker = join(root, 'src/worker/index.ts')
+  writeFileSync(worker, readFileSync(worker, 'utf8') + "\nimport '@fixture/alpha'\n")
+  runBuild(root)
+
+  const notices = readFileSync(join(root, 'THIRD_PARTY_NOTICES.txt'), 'utf8')
+  assert.match(notices, /@fixture\/alpha@1\.2\.3/)
+  assert.match(notices, /Fixture alpha license/)
+  assert.match(notices, /zeta@2\.0\.0[\s\S]*MIT/)
+  assert.ok(notices.indexOf('@fixture/alpha@1.2.3') < notices.indexOf('zeta@2.0.0'))
+})
+
+function snapshot(root: string): Record<string, Buffer> {
+  const files: Record<string, Buffer> = {}
+  function collect(path: string): void {
+    for (const entry of readdirSync(join(root, path), { withFileTypes: true })) {
+      const child = join(path, entry.name)
+      if (entry.isDirectory()) collect(child)
+      else files[child] = readFileSync(join(root, child))
+    }
+  }
+  collect('dist')
+  collect('editor')
+  files['THIRD_PARTY_NOTICES.txt'] = readFileSync(join(root, 'THIRD_PARTY_NOTICES.txt'))
+  return files
+}
+
+test('rebuilding produces byte-identical artifacts and removes stale worker files', (t) => {
+  const root = copyProject(t)
+  runBuild(root)
+  const first = snapshot(root)
+  writeFileSync(join(root, 'dist/stale.mjs'), 'old chunk')
+  runBuild(root)
+  assert.deepEqual(snapshot(root), first)
+
+  const otherRoot = copyProject(t)
+  runBuild(otherRoot)
+  assert.deepEqual(snapshot(otherRoot), first)
+})
