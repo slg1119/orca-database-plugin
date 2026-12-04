@@ -259,9 +259,19 @@ function TreeBranch(props: {
   const expanded = Boolean(current.expanded || node.expanded)
   return <div class="tree-branch" key={node.id}>
     <div class="tree-row" role="treeitem" data-node-id={node.id} data-parent-id={props.parentId ?? ''} aria-expanded={expandable ? expanded : undefined} aria-level={props.level} style={{ paddingLeft: `${treeIndentPx(props.level)}px` }} tabIndex={props.focusedId === node.id || props.focusedId === null && node.kind === 'connection' ? 0 : -1}
-      onFocus={() => props.setFocusedId(node.id)} onDblClick={() => node.kind === 'object' ? props.onOpen(node) : props.onToggle(node)} onKeyDown={event => { if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') { event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect(); props.onContext(new MouseEvent('contextmenu', { clientX: rect.left + 20, clientY: rect.bottom }), node) } }}
-      onContextMenu={event => props.onContext(event, node)} onClick={() => expandable ? props.onToggle(node) : node.kind === 'object' ? props.onOpen(node) : undefined}>
-      <span class="tree-caret">{expandable ? expanded ? '▾' : '▸' : '·'}</span>
+      onFocus={() => props.setFocusedId(node.id)} onDblClick={() => { if (node.kind === 'object') props.onOpen(node) }} onKeyDown={event => { if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') { event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect(); props.onContext(new MouseEvent('contextmenu', { clientX: rect.left + 20, clientY: rect.bottom }), node) } }}
+      onContextMenu={event => props.onContext(event, node)} onClick={event => {
+        // Tables and views open on double-click and expand from the caret, so a double-click
+        // never flashes their column groups open. Other rows toggle once, ignoring the second click.
+        if (event.detail > 1) return
+        if (node.kind === 'object') return
+        if (expandable) props.onToggle(node)
+      }}>
+      <span class="tree-caret" onClick={event => {
+        if (node.kind !== 'object' || !expandable) return
+        event.stopPropagation()
+        if (event.detail <= 1) props.onToggle(node)
+      }}>{expandable ? expanded ? '▾' : '▸' : '·'}</span>
       {node.kind === 'connection' && <span class={`connection-dot ${connectionColor(node.connId)}`} />}
       <span class={`tree-label ${node.kind}`}>{node.label}</span>
       {node.columnType && <span class="tree-column-meta"><span class="tree-column-type">{node.columnType}</span>{node.isPrimaryKey && <span>PK</span>}{node.isForeignKey && <span>FK</span>}</span>}
