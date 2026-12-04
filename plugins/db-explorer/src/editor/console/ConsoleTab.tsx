@@ -28,6 +28,8 @@ export type ResultViewProps = {
   onFetchAll(): void
 }
 
+const consoleSplitById = new Map<string, number>()
+
 export function ConsoleTab(props: {
   conn: ConnectionConfig
   consoleId: string
@@ -51,10 +53,13 @@ export function ConsoleTab(props: {
   const [historyEntries, setHistoryEntries] = useState<QueryHistoryEntry[]>([])
   const [historySearch, setHistorySearch] = useState('')
   const [ready, setReady] = useState(false)
+  const [editorPercent, setEditorPercentState] = useState(() => consoleSplitById.get(consoleId) ?? 45)
   const [colorScheme, setColorScheme] = useState<'light' | 'dark'>(() =>
     document.documentElement.classList.contains('dark') ? 'dark' : 'light',
   )
   const editorHost = useRef<HTMLDivElement>(null)
+  const consoleRoot = useRef<HTMLElement>(null)
+  const splitDrag = useRef<{ pointerId: number; top: number; height: number } | null>(null)
   const editorRef = useRef<EditorView | null>(null)
   const persistenceRef = useRef<ReturnType<typeof createConsolePersistence> | null>(null)
   const activeJobRef = useRef<string | null>(null)
@@ -68,6 +73,21 @@ export function ConsoleTab(props: {
   const readyRef = useRef(ready)
   const sqlRef = useRef(sqlText)
   const sessionResetNotifiedRef = useRef(new Set<string>())
+
+  const minimumSplitPercent = () => {
+    const root = consoleRoot.current
+    const toolbar = root?.querySelector<HTMLElement>('.dbx-console-toolbar')
+    if (!root || !toolbar) return 10
+    const availableHeight = root.clientHeight - toolbar.offsetHeight - 8
+    return availableHeight > 0 ? Math.min(50, 80 / availableHeight * 100) : 50
+  }
+
+  const setEditorPercent = (value: number) => {
+    const minimum = minimumSplitPercent()
+    const next = Math.max(minimum, Math.min(100 - minimum, value))
+    consoleSplitById.set(consoleId, next)
+    setEditorPercentState(next)
+  }
 
   schemaRef.current = schema
   readyRef.current = ready
@@ -353,7 +373,7 @@ export function ConsoleTab(props: {
   }, [jobState])
 
   return (
-    <main class="dbx-console" style={{ borderTopColor: connectionColor(conn) }}>
+    <main class="dbx-console" ref={consoleRoot} style={{ borderTopColor: connectionColor(conn), gridTemplateRows: `auto minmax(80px, ${editorPercent}fr) 8px minmax(80px, ${100 - editorPercent}fr)` }}>
       <header class="dbx-console-toolbar">
         <div class="dbx-console-actions">
           <button type="button" class="primary" onClick={() => run('statement')} disabled={isRunning} title="Run statement (Mod+Enter)">
@@ -393,6 +413,39 @@ export function ConsoleTab(props: {
         <div class="dbx-editor-host" ref={editorHost} />
         {errorPosition !== null && <span class="dbx-editor-error-label" role="status">Error position</span>}
       </section>
+
+      <div class="dbx-console-splitter" role="separator" aria-orientation="horizontal" aria-label="Resize SQL editor and query output" aria-valuemin={Math.floor(minimumSplitPercent())} aria-valuemax={Math.ceil(100 - minimumSplitPercent())} aria-valuenow={Math.round(editorPercent)} aria-valuetext={`${Math.round(editorPercent)}% editor`} tabIndex={0}
+        onPointerDown={event => {
+          const root = consoleRoot.current
+          const toolbar = root?.querySelector<HTMLElement>('.dbx-console-toolbar')
+          if (!root || !toolbar) return
+          const bounds = toolbar.getBoundingClientRect()
+          const height = root.clientHeight - toolbar.offsetHeight - 8
+          if (height < 160) return
+          splitDrag.current = { pointerId: event.pointerId, top: bounds.bottom, height }
+          event.currentTarget.setPointerCapture(event.pointerId)
+        }}
+        onPointerMove={event => {
+          const drag = splitDrag.current
+          if (!drag || drag.pointerId !== event.pointerId) return
+          setEditorPercent((event.clientY - drag.top) / drag.height * 100)
+        }}
+        onPointerUp={event => {
+          if (splitDrag.current?.pointerId !== event.pointerId) return
+          splitDrag.current = null
+          if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
+        }}
+        onPointerCancel={() => { splitDrag.current = null }}
+        onKeyDown={event => {
+          const minimum = minimumSplitPercent()
+          const step = event.shiftKey ? 10 : 2
+          if (event.key === 'ArrowUp') setEditorPercent(editorPercent - step)
+          else if (event.key === 'ArrowDown') setEditorPercent(editorPercent + step)
+          else if (event.key === 'Home') setEditorPercent(minimum)
+          else if (event.key === 'End') setEditorPercent(100 - minimum)
+          else return
+          event.preventDefault()
+        }} />
 
       <section class="dbx-output-area" aria-label="Query output">
         <nav class="dbx-result-tabs" aria-label="Results">
