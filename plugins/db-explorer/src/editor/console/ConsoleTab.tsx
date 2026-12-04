@@ -257,6 +257,7 @@ export function ConsoleTab(props: {
           setSchema(saved.schema)
           schemaRef.current = saved.schema
         }
+        setReady(true)
         const opened = await services.withPassword(conn, () => services.request('console.open', { conn, consoleId }))
         if (disposed) return
         const openedSchema = opened.currentSchema
@@ -275,7 +276,6 @@ export function ConsoleTab(props: {
           schemaRef.current = desiredSchema
         }
         await loadMetadata(desiredSchema)
-        if (!disposed) setReady(true)
       } catch (error) {
         if (!disposed) {
           const parsed = parseAppError(error)
