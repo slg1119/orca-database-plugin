@@ -252,7 +252,7 @@ function chunkText(text: string, maxBytes = 500_000): string[] {
   return chunks
 }
 
-fakeWorkerHandlers.set('app.ping', () => ({ ok: true, version: '1.2.1-dev' }))
+fakeWorkerHandlers.set('app.ping', () => ({ ok: true, version: '1.2.2-dev' }))
 fakeWorkerHandlers.set('conn.test', ({ conn }: { conn: ConnectionConfig }) => ({ serverVersion: `${conn.driver === 'mysql' ? 'MySQL 8.4.0' : conn.driver === 'oracle' ? 'Oracle Database' : 'PostgreSQL 16.2'} (mock)`, latencyMs: 23 }))
 fakeWorkerHandlers.set('conn.getLocal', ({ connId }: { connId: string }) => {
   const secrets = secretValues.get(connId) ?? {}
