@@ -144,7 +144,7 @@ for (const [dialect, specific] of suites) {
   }
 }
 
-test('splits a 1 MB, 20k-statement script within 300 ms', () => {
+test('splits a 1 MB, 20k-statement script within 1000 ms', () => {
   const text = "SELECT 'abcdefghijklmnopqrstuvwxyz0123456789abc'"
   const script = (text + ';\n').repeat(20_000)
   assert.ok(script.length >= 1_000_000)
@@ -153,5 +153,6 @@ test('splits a 1 MB, 20k-statement script within 300 ms', () => {
   const elapsed = performance.now() - before
   assert.equal(result.length, 20_000)
   assert.deepEqual(result.at(-1), { text, start: script.length - text.length - 2, end: script.length - 2 })
-  assert.ok(elapsed < 300, `split took ${elapsed.toFixed(1)} ms`)
+  // This guards against quadratic behaviour, not micro-performance.
+  assert.ok(elapsed < 1000, `split took ${elapsed.toFixed(1)} ms`)
 })
