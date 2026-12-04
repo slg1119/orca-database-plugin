@@ -2441,7 +2441,7 @@ function isMacOSPlatform() {
 }
 function handleCloseTabShortcut(event, activeInnerTabId, closeTab2, isMacOS = isMacOSPlatform()) {
   const hasMod = isMacOS ? event.metaKey : event.ctrlKey;
-  if (event.key.toLowerCase() !== "w" || !hasMod || event.shiftKey || event.altKey || !activeInnerTabId) return false;
+  if (event.key.toLowerCase() !== "w" || !hasMod || event.altKey || !activeInnerTabId) return false;
   event.preventDefault();
   event.stopImmediatePropagation();
   closeTab2(activeInnerTabId);
@@ -26401,7 +26401,7 @@ function App() {
               /* @__PURE__ */ a4("span", { class: "tab-kind", children: tab.kind === "console" ? "\u203A_" : tab.kind === "table" ? "\u25A6" : tab.kind === "ddl" ? "{ }" : "\u2699" }),
               tab.title
             ] }),
-            /* @__PURE__ */ a4("button", { class: "tab-close", type: "button", "aria-label": `Close ${tab.title}`, onClick: (event) => {
+            /* @__PURE__ */ a4("button", { class: "tab-close", type: "button", "aria-label": `Close ${tab.title}`, title: isMacOSPlatform() ? "Close tab (\u21E7\u2318W)" : "Close tab (Ctrl+Shift+W)", onClick: (event) => {
               event.stopPropagation();
               closeAndFocus(tab.id);
             }, children: "\xD7" })

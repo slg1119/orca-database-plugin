@@ -912,8 +912,8 @@ function registerResultHandlers(context) {
 }
 
 // src/worker/handlers/workspace.ts
-import { open, stat as stat2 } from "node:fs/promises";
-import { isAbsolute, relative, sep } from "node:path";
+import { open, readFile as readFile2, stat as stat2, writeFile } from "node:fs/promises";
+import { basename as basename2, extname, isAbsolute, join as join2, relative, sep } from "node:path";
 
 // src/shared/orcadb.ts
 function isObject(value) {
@@ -1187,6 +1187,30 @@ async function readWorkspaceHistory(context) {
   if (!mapIsUnchanged || !lastIsUnchanged) await writeWorkspaceHistory(context, history);
   return history;
 }
+async function copyIntoWorkspace(source, workspaceRoot) {
+  const info = await stat2(source);
+  if (!info.isFile() || info.size > MAX_DOCUMENT_BYTES) throw new Error("The database workspace file cannot be copied");
+  const content = await readFile2(source);
+  const ext = extname(source) || ".orcadb";
+  const stem = basename2(source, ext);
+  for (let index = 1; index <= 50; index++) {
+    const target = join2(workspaceRoot, index === 1 ? `${stem}${ext}` : `${stem}-${index}${ext}`);
+    try {
+      const existing = await readFile2(target);
+      if (existing.equals(content)) return target;
+      continue;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    try {
+      await writeFile(target, content, { flag: "wx" });
+      return target;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
+  }
+  throw new Error("No free file name for the database workspace copy");
+}
 async function showNoWorkspace(context, signal) {
   await context.orca.host.call("notifications.show", {
     title: "DB Explorer",
@@ -1223,14 +1247,25 @@ async function openLastWorkspace(context, signal) {
     await showNoWorkspace(context, signal);
     return;
   }
-  if (focusedWorkspaceId) {
+  const { workspaces } = await orca.host.call("workspace.list", {}, { signal });
+  const focused = focusedWorkspaceId ? workspaces.find((item) => item.id === focusedWorkspaceId) : void 0;
+  if (focused && focused.id !== stored.workspaceId && isLocalWorkspace(focused)) {
     try {
-      await orca.host.call("editor.open", { workspaceId: focusedWorkspaceId, path: stored.path }, { signal });
+      const copied = await copyIntoWorkspace(stored.path, focused.path);
+      history.byWorkspace = limitWorkspaceRecords({
+        ...history.byWorkspace,
+        [focused.id]: { path: copied, name: basename2(copied), at: Date.now() }
+      });
+      await writeWorkspaceHistory(context, history);
+      await orca.host.call("editor.open", {
+        workspaceId: focused.id,
+        path: relative(focused.path, copied)
+      }, { signal });
       return;
-    } catch {
+    } catch (error) {
+      orca.log(`Could not open the database workspace in the focused workspace: ${String(error)}`);
     }
   }
-  const { workspaces } = await orca.host.call("workspace.list", {}, { signal });
   const workspace = workspaces.find((item) => item.id === stored.workspaceId);
   if (!workspace) {
     await showNoWorkspace(context, signal);
@@ -2124,7 +2159,7 @@ var ResultStore = class {
 };
 
 // src/worker/sessions.ts
-import { readFile as readFile3 } from "node:fs/promises";
+import { readFile as readFile4 } from "node:fs/promises";
 
 // src/worker/drivers/index.ts
 var cache = /* @__PURE__ */ new Map();
@@ -2162,7 +2197,7 @@ async function loadDriver(id) {
 
 // src/worker/tunnel.ts
 import { createHash as createHash2 } from "node:crypto";
-import { readFile as readFile2 } from "node:fs/promises";
+import { readFile as readFile3 } from "node:fs/promises";
 import net from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -2201,7 +2236,7 @@ async function connectionConfig(spec, expectedFingerprint, onFingerprint) {
   const auth = authOptions(spec);
   if (spec.auth === "key") {
     try {
-      auth.privateKey = await readFile2(expandHome(spec.keyFile));
+      auth.privateKey = await readFile3(expandHome(spec.keyFile));
     } catch (error) {
       throw sshError("auth", error);
     }
@@ -2412,7 +2447,7 @@ var SessionManager = class {
     const caFile = local.tls?.caFile;
     if (caFile) {
       try {
-        ca = await readFile3(caFile, "utf8");
+        ca = await readFile4(caFile, "utf8");
       } catch (error) {
         throw appError("tls", `Could not read CA file ${caFile}: ${error instanceof Error ? error.message : String(error)}`);
       }
