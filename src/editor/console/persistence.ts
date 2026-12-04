@@ -5,6 +5,31 @@ export interface ConsoleStorage {
   set(key: string, value: ConsoleRecord[]): Promise<void>
 }
 
+export const consolePersistenceDelayMs = 400
+
+export function bindConsoleFlushTriggers(
+  flush: () => Promise<void>,
+  subscribeEditorFlush: (handler: () => Promise<void>) => { dispose(): void },
+  pageTarget: Pick<EventTarget, 'addEventListener' | 'removeEventListener'> = window,
+  visibilityTarget: Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'> = document,
+) {
+  const flushWithoutWaiting = () => { void flush().catch(() => undefined) }
+  const onVisibilityChange = () => {
+    if (visibilityTarget.visibilityState === 'hidden') flushWithoutWaiting()
+  }
+  const editorFlush = subscribeEditorFlush(flush)
+  pageTarget.addEventListener('pagehide', flushWithoutWaiting)
+  visibilityTarget.addEventListener('visibilitychange', onVisibilityChange)
+
+  return {
+    dispose() {
+      pageTarget.removeEventListener('pagehide', flushWithoutWaiting)
+      visibilityTarget.removeEventListener('visibilitychange', onVisibilityChange)
+      editorFlush.dispose()
+    },
+  }
+}
+
 function isConsoleRecord(value: unknown): value is ConsoleRecord {
   if (typeof value !== 'object' || value === null) return false
   const record = value as Record<string, unknown>
@@ -26,7 +51,7 @@ export function createConsolePersistence(
   storage: ConsoleStorage,
   connId: string,
   consoleId: string,
-  delayMs = 1000,
+  delayMs = consolePersistenceDelayMs,
 ) {
   let pending: ConsoleRecord | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
