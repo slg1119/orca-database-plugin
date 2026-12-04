@@ -90,8 +90,8 @@ test('Oracle Thin driver connects, introspects, preserves values, pages, cancels
       "OPTIONAL_TEXT" VARCHAR2(100),
       "ACTIVE" BOOLEAN,
       "CREATED_DATE" DATE,
-      "CREATED_TS" TIMESTAMP(6),
-      "CREATED_TZ" TIMESTAMP(6) WITH TIME ZONE,
+      "CREATED_TS" TIMESTAMP(9),
+      "CREATED_TZ" TIMESTAMP(9) WITH TIME ZONE,
       "DOC" JSON,
       "PAYLOAD" BLOB,
       "PARENT_ID" NUMBER(10,0),
@@ -104,8 +104,8 @@ test('Oracle Thin driver connects, introspects, preserves values, pages, cancels
       1, '9007199254740993', '12345678901234.56789', 'alpha-한글',
       :1, NULL, TRUE,
       TO_DATE('2024-02-03 01:02:03', 'YYYY-MM-DD HH24:MI:SS'),
-      TO_TIMESTAMP('2024-02-03 01:02:03.123456', 'YYYY-MM-DD HH24:MI:SS.FF6'),
-      TO_TIMESTAMP_TZ('2024-02-03 01:02:03.123456 +09:00', 'YYYY-MM-DD HH24:MI:SS.FF6 TZH:TZM'),
+      TO_TIMESTAMP('2024-02-03 01:02:03.123456789', 'YYYY-MM-DD HH24:MI:SS.FF9'),
+      TO_TIMESTAMP_TZ('2024-02-03 01:02:03.123456789 +09:00', 'YYYY-MM-DD HH24:MI:SS.FF9 TZH:TZM'),
       JSON(:2), TO_BLOB(HEXTORAW(:3)), 1
     )`, ['x'.repeat(5000), '{"k":"v"}', Buffer.from(Array.from({ length: 300 }, (_, i) => i % 256)).toString('hex')])
     await exec(session, `INSERT INTO "${table}" VALUES (
@@ -155,10 +155,23 @@ test('Oracle Thin driver connects, introspects, preserves values, pages, cancels
     assert.equal(row[index('ACTIVE')], true)
     assert.equal(row[index('CREATED_DATE')], '2024-02-03 01:02:03')
     assert.equal(row[index('CREATED_TS')], '2024-02-03 01:02:03.123')
-    assert.equal(row[index('CREATED_TZ')], '2024-02-02T16:02:03.123Z')
+    assert.equal(row[index('CREATED_TZ')], '2024-02-02 16:02:03.123 +00:00')
     assert.equal(row[index('DOC')], '{"k":"v"}')
     assert.ok(row[index('PAYLOAD')] instanceof Uint8Array)
     assert.equal((row[index('PAYLOAD')] as Uint8Array).length, 300)
+
+    const temporalPage = oracle.pageSql({
+      schema, table, columns: detail.columns, filters: [{ column: 'ID', filter: { op: 'eq', value: '1' } }],
+      sort: [], offset: 0, limit: 1,
+    })
+    const temporalPageResult = await session.execute(temporalPage.sql, { maxRows: 1, params: temporalPage.params })
+    assert.equal(temporalPageResult.kind, 'rows')
+    if (temporalPageResult.kind === 'rows') {
+      const timestampIndex = temporalPageResult.columns.findIndex(column => column.name === 'CREATED_TS')
+      const timestampTzIndex = temporalPageResult.columns.findIndex(column => column.name === 'CREATED_TZ')
+      assert.equal(temporalPageResult.rows[0]?.[timestampIndex], '2024-02-03 01:02:03.123456789')
+      assert.equal(temporalPageResult.rows[0]?.[timestampTzIndex], '2024-02-03 01:02:03.123456789 +09:00')
+    }
 
     const zero = await exec(session, `SELECT * FROM "${table}" WHERE "ID"=999`)
     assert.equal(zero.kind, 'rows')

@@ -62,8 +62,12 @@ export function temporalText(value: unknown, type: string): string {
   if (!(value instanceof Date)) return String(value)
   const normalized = type.toUpperCase()
   if (normalized.includes('WITH TIME ZONE') || normalized.includes('WITH LOCAL TIME ZONE')) {
-    return value.toISOString()
+    // Thin has already reduced temporal values to JS Date, losing nanoseconds and the original zone offset.
+    const utc = `${pad(value.getUTCFullYear(), 4)}-${pad(value.getUTCMonth() + 1)}-${pad(value.getUTCDate())} ${pad(value.getUTCHours())}:${pad(value.getUTCMinutes())}:${pad(value.getUTCSeconds())}`
+    return utc + '.' + pad(value.getUTCMilliseconds(), 3) + ' +00:00'
   }
   const local = `${pad(value.getFullYear(), 4)}-${pad(value.getMonth() + 1)}-${pad(value.getDate())} ${pad(value.getHours())}:${pad(value.getMinutes())}:${pad(value.getSeconds())}`
-  return normalized === 'DATE' ? local : local + '.' + pad(value.getMilliseconds(), 3)
+  if (normalized === 'DATE') return local
+  const milliseconds = value.getMilliseconds()
+  return milliseconds ? local + '.' + pad(milliseconds, 3) : local
 }
