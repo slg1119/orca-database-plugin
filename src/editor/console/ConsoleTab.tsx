@@ -356,7 +356,7 @@ export function ConsoleTab(props: {
     <main class="dbx-console" style={{ borderTopColor: connectionColor(conn) }}>
       <header class="dbx-console-toolbar">
         <div class="dbx-console-actions">
-          <button type="button" onClick={() => run('statement')} disabled={isRunning} title="Run statement (Mod+Enter)">
+          <button type="button" class="primary" onClick={() => run('statement')} disabled={isRunning} title="Run statement (Mod+Enter)">
             ▶ Run
           </button>
           <button type="button" onClick={() => run('script')} disabled={isRunning} title="Run script (Shift+Mod+Enter)">
@@ -467,12 +467,15 @@ export function ConsoleTab(props: {
 }
 
 function connectionColor(conn: ConnectionConfig): string {
-  const name = conn.color
-  if (!name) return 'var(--orca-accent, #3674d8)'
-  const fallback: Record<string, string> = {
-    red: '#df5b5b', orange: '#dc8744', yellow: '#c8a52d', green: '#3a9b67', blue: '#3674d8', purple: '#8b63c7',
+  const colors: Record<string, string> = {
+    red: 'var(--dbx-connection-red)',
+    orange: 'var(--dbx-connection-orange)',
+    yellow: 'var(--dbx-connection-yellow)',
+    green: 'var(--dbx-connection-green)',
+    blue: 'var(--dbx-connection-blue)',
+    purple: 'var(--dbx-connection-purple)',
   }
-  return `var(--orca-${name}, var(--orca-color-${name}, ${fallback[name] ?? '#3674d8'}))`
+  return conn.color ? colors[conn.color] ?? 'var(--dbx-accent)' : 'var(--dbx-accent)'
 }
 
 function OutputLine({ statement, at }: { statement: StatementResult; at: number }): preact.JSX.Element {
