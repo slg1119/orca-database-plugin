@@ -98,7 +98,8 @@ input[type="checkbox"] { width: 15px; min-height: 15px; accent-color: var(--dbx-
 .tree-branch { min-width: 0; }
 .tree-row { min-width: 0; height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 6px; border-radius: 5px; cursor: default; white-space: nowrap; user-select: none; }
 .tree-row:hover, .tree-row:focus-visible { background: var(--dbx-surface-soft); }
-.tree-caret { width: 12px; color: var(--dbx-muted); text-align: center; flex: 0 0 12px; }
+.tree-caret { width: 18px; margin: 0 -3px; color: var(--dbx-muted); text-align: center; flex: 0 0 18px; border-radius: 4px; cursor: pointer; line-height: 18px; }
+.tree-caret:hover { color: var(--dbx-fg); background: color-mix(in srgb, var(--dbx-fg) 10%, transparent); }
 .tree-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .tree-label.connection { font-weight: 600; }
 .tree-label.group { color: var(--dbx-muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
