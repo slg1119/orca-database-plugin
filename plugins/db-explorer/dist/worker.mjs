@@ -911,6 +911,195 @@ function registerResultHandlers(context) {
   });
 }
 
+// src/worker/handlers/workspace.ts
+import { stat as stat2 } from "node:fs/promises";
+import { isAbsolute, relative } from "node:path";
+
+// src/worker/workspace-scan.ts
+import { createHash } from "node:crypto";
+import { lstat, opendir, readFile, stat } from "node:fs/promises";
+import { basename, join, resolve } from "node:path";
+var MAX_DEPTH = 4;
+var MAX_ENTRIES_PER_WORKSPACE = 5e3;
+var SCAN_BUDGET_MS = 2e3;
+var SKIPPED_DIRECTORIES = /* @__PURE__ */ new Set(["node_modules", ".git", ".orca", "dist", "build", "target", ".venv"]);
+function isWslPath(path2) {
+  const lower = path2.toLowerCase();
+  return lower.startsWith("\\\\wsl.localhost\\") || lower.startsWith("\\\\wsl$\\") || lower.startsWith("//wsl.localhost/");
+}
+function isLocalWorkspace(workspace) {
+  return (workspace.hostId === "local" || workspace.hostId === null) && !isWslPath(workspace.path);
+}
+async function scanWorkspace(workspace, fingerprint2, deadline) {
+  const root = resolve(workspace.path);
+  try {
+    const rootInfo = await lstat(root);
+    if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink()) return null;
+  } catch {
+    return null;
+  }
+  let entriesScanned = 0;
+  let newest = null;
+  async function visit(directoryPath, depth) {
+    if (depth > MAX_DEPTH || Date.now() >= deadline || entriesScanned >= MAX_ENTRIES_PER_WORKSPACE) return;
+    let directory;
+    try {
+      directory = await opendir(directoryPath);
+    } catch {
+      return;
+    }
+    try {
+      for await (const entry of directory) {
+        if (Date.now() >= deadline || entriesScanned >= MAX_ENTRIES_PER_WORKSPACE) return;
+        entriesScanned++;
+        if (entry.isSymbolicLink()) continue;
+        const entryPath = join(directoryPath, entry.name);
+        if (entry.isDirectory()) {
+          if (depth < MAX_DEPTH && !SKIPPED_DIRECTORIES.has(entry.name)) {
+            await visit(entryPath, depth + 1);
+          }
+          continue;
+        }
+        if (!entry.isFile() || !entry.name.toLowerCase().endsWith(".orcadb")) continue;
+        try {
+          const fileInfo = await stat(entryPath);
+          if (!fileInfo.isFile() || fileInfo.size !== fingerprint2.size) continue;
+          const bytes = await readFile(entryPath);
+          const hash = createHash("sha256").update(bytes).digest("hex");
+          if (hash !== fingerprint2.sha256.toLowerCase()) continue;
+          if (!newest || fileInfo.mtimeMs > newest.mtimeMs) {
+            newest = { path: resolve(entryPath), mtimeMs: fileInfo.mtimeMs };
+          }
+        } catch {
+        }
+      }
+    } catch {
+    }
+  }
+  await visit(root, 0);
+  return newest;
+}
+async function findMatchingWorkspaceFile(workspaces, focusedWorkspaceId, fingerprint2) {
+  const startedAt = Date.now();
+  const deadline = startedAt + SCAN_BUDGET_MS;
+  const localWorkspaces = workspaces.filter(isLocalWorkspace);
+  const ordered = focusedWorkspaceId ? [
+    ...localWorkspaces.filter((workspace) => workspace.id === focusedWorkspaceId),
+    ...localWorkspaces.filter((workspace) => workspace.id !== focusedWorkspaceId)
+  ] : localWorkspaces;
+  for (const workspace of ordered) {
+    if (Date.now() >= deadline) break;
+    const match = await scanWorkspace(workspace, fingerprint2, deadline);
+    if (match) {
+      return {
+        workspaceId: workspace.id,
+        path: match.path,
+        name: basename(match.path),
+        at: Date.now()
+      };
+    }
+  }
+  return null;
+}
+
+// src/worker/handlers/workspace.ts
+var LAST_WORKSPACE_KEY = "lastWorkspace";
+var MAX_DOCUMENT_BYTES = 64 * 1024 * 1024;
+var OPEN_LAST_NOTICE = "No database workspace yet. Create one from the + menu: New database workspace.";
+function invalidNoteInput() {
+  throw appError("invalid", "Workspace document fingerprint is invalid");
+}
+function validateNoteOpenedInput(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return invalidNoteInput();
+  const value = input;
+  const allowed = /* @__PURE__ */ new Set(["workspaceId", "sha256", "size"]);
+  if (Object.keys(value).some((key) => !allowed.has(key))) return invalidNoteInput();
+  if ("workspaceId" in value && (typeof value.workspaceId !== "string" || !value.workspaceId.trim())) return invalidNoteInput();
+  if (typeof value.sha256 !== "string" || !/^[\da-f]{64}$/i.test(value.sha256)) return invalidNoteInput();
+  if (!Number.isInteger(value.size) || value.size < 0 || value.size > MAX_DOCUMENT_BYTES) {
+    return invalidNoteInput();
+  }
+  return {
+    ...typeof value.workspaceId === "string" ? { workspaceId: value.workspaceId } : {},
+    sha256: value.sha256,
+    size: value.size
+  };
+}
+function isLastWorkspace(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value;
+  return typeof record.workspaceId === "string" && record.workspaceId.length > 0 && typeof record.path === "string" && isAbsolute(record.path) && typeof record.name === "string" && record.name.length > 0 && typeof record.at === "number" && Number.isFinite(record.at);
+}
+function hostErrorCode(error) {
+  const code = error?.code;
+  return typeof code === "string" ? code : void 0;
+}
+async function showNoWorkspace(context, signal) {
+  await context.orca.storage.delete(LAST_WORKSPACE_KEY);
+  await context.orca.host.call("notifications.show", {
+    title: "DB Explorer",
+    body: OPEN_LAST_NOTICE
+  }, { signal });
+}
+async function openLastWorkspace(context, signal) {
+  const { orca } = context;
+  const stored = await orca.storage.get(LAST_WORKSPACE_KEY);
+  if (!isLastWorkspace(stored)) {
+    await showNoWorkspace(context, signal);
+    return;
+  }
+  const { workspaces } = await orca.host.call("workspace.list", {}, { signal });
+  const workspace = workspaces.find((item) => item.id === stored.workspaceId);
+  if (!workspace) {
+    await showNoWorkspace(context, signal);
+    return;
+  }
+  try {
+    const file = await stat2(stored.path);
+    if (!file.isFile()) {
+      await showNoWorkspace(context, signal);
+      return;
+    }
+  } catch {
+    await showNoWorkspace(context, signal);
+    return;
+  }
+  try {
+    await orca.host.call("editor.open", { workspaceId: workspace.id, path: stored.path }, { signal });
+  } catch (error) {
+    if (hostErrorCode(error) !== "invalid_params") throw error;
+    await orca.host.call("editor.open", {
+      workspaceId: workspace.id,
+      path: relative(workspace.path, stored.path)
+    }, { signal });
+  }
+}
+function registerWorkspaceHandlers(context) {
+  const { orca } = context;
+  orca.panels.handle("workspace.noteOpened", async (input, { signal }) => {
+    const note = validateNoteOpenedInput(input);
+    const { workspaces } = await orca.host.call("workspace.list", {}, { signal });
+    const match = await findMatchingWorkspaceFile(workspaces, note.workspaceId, {
+      sha256: note.sha256,
+      size: note.size
+    });
+    if (match) await orca.storage.set(LAST_WORKSPACE_KEY, match);
+    const last = match ?? await orca.storage.get(LAST_WORKSPACE_KEY);
+    if (isLastWorkspace(last)) {
+      try {
+        await orca.host.call("statusBar.update", {
+          id: "open-last",
+          tooltip: `Open ${last.name}`
+        }, { signal });
+      } catch (error) {
+        orca.log(`Could not update the workspace status bar item: ${String(error)}`);
+      }
+    }
+    return null;
+  });
+  orca.commands?.register("open-last", (_args, { signal }) => openLastWorkspace(context, signal));
+}
+
 // src/worker/handlers/index.ts
 function registerHandlers(context) {
   registerConnHandlers(context);
@@ -920,6 +1109,7 @@ function registerHandlers(context) {
   registerResultHandlers(context);
   registerTableHandlers(context);
   registerExportHandlers(context);
+  registerWorkspaceHandlers(context);
 }
 
 // src/shared/sql/scanner.ts
@@ -1667,7 +1857,7 @@ var ResultStore = class {
 };
 
 // src/worker/sessions.ts
-import { readFile as readFile2 } from "node:fs/promises";
+import { readFile as readFile3 } from "node:fs/promises";
 
 // src/worker/drivers/index.ts
 var cache = /* @__PURE__ */ new Map();
@@ -1704,8 +1894,8 @@ async function loadDriver(id) {
 }
 
 // src/worker/tunnel.ts
-import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { createHash as createHash2 } from "node:crypto";
+import { readFile as readFile2 } from "node:fs/promises";
 import net from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -1715,7 +1905,7 @@ function expandHome(file) {
   return file;
 }
 function fingerprint(key) {
-  return `SHA256:${createHash("sha256").update(key).digest("base64").replace(/=+$/, "")}`;
+  return `SHA256:${createHash2("sha256").update(key).digest("base64").replace(/=+$/, "")}`;
 }
 function errorText(error) {
   const message = error instanceof Error ? error.message : String(error);
@@ -1744,7 +1934,7 @@ async function connectionConfig(spec, expectedFingerprint, onFingerprint) {
   const auth = authOptions(spec);
   if (spec.auth === "key") {
     try {
-      auth.privateKey = await readFile(expandHome(spec.keyFile));
+      auth.privateKey = await readFile2(expandHome(spec.keyFile));
     } catch (error) {
       throw sshError("auth", error);
     }
@@ -1773,7 +1963,7 @@ async function probe(spec, expectedFingerprint) {
   const Client = mod.Client ?? mod.default?.Client;
   if (!Client) throw sshError("connect", new Error("ssh2 Client export is unavailable"));
   const client = new Client();
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve2, reject) => {
     let stage = "connect";
     let settled = false;
     const timeout = setTimeout(() => finishError(sshError(stage, new Error("handshake timed out after 10 seconds"))), 1e4);
@@ -1783,7 +1973,7 @@ async function probe(spec, expectedFingerprint) {
       clearTimeout(timeout);
       client.end();
       if (expectedFingerprint === void 0 && seenFingerprint) {
-        resolve({ kind: "unverified", fingerprint: seenFingerprint });
+        resolve2({ kind: "unverified", fingerprint: seenFingerprint });
       } else if (expectedFingerprint !== void 0 && seenFingerprint && seenFingerprint !== expectedFingerprint) {
         reject(sshError("host-key", new Error("host key changed")));
       } else {
@@ -1797,7 +1987,7 @@ async function probe(spec, expectedFingerprint) {
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
-      resolve({ kind: "ready", client });
+      resolve2({ kind: "ready", client });
     });
     client.once("error", finishError);
     try {
@@ -1841,7 +2031,7 @@ async function openTunnel(spec) {
   });
   let serverListening = false;
   try {
-    await new Promise((resolve, reject) => {
+    await new Promise((resolve2, reject) => {
       const timeout = setTimeout(() => reject(sshError("forward", new Error("local listener timed out"))), 1e4);
       server.once("error", (error) => {
         clearTimeout(timeout);
@@ -1850,7 +2040,7 @@ async function openTunnel(spec) {
       server.listen({ host: "127.0.0.1", port: 0 }, () => {
         clearTimeout(timeout);
         serverListening = true;
-        resolve();
+        resolve2();
       });
     });
     const first = await probe(spec);
@@ -1878,14 +2068,14 @@ async function openTunnel(spec) {
         activeClient = void 0;
         if (client) client.end();
         if (serverListening) {
-          await new Promise((resolve) => server.close(() => resolve()));
+          await new Promise((resolve2) => server.close(() => resolve2()));
           serverListening = false;
         }
       }
     };
   } catch (error) {
     if (activeClient) activeClient.end();
-    if (serverListening) await new Promise((resolve) => server.close(() => resolve()));
+    if (serverListening) await new Promise((resolve2) => server.close(() => resolve2()));
     if (error?.code === "action_failed") throw error;
     throw sshError("connect", error);
   }
@@ -1955,7 +2145,7 @@ var SessionManager = class {
     const caFile = local.tls?.caFile;
     if (caFile) {
       try {
-        ca = await readFile2(caFile, "utf8");
+        ca = await readFile3(caFile, "utf8");
       } catch (error) {
         throw appError("tls", `Could not read CA file ${caFile}: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -2139,7 +2329,7 @@ var SessionManager = class {
           throw error;
         }
       }
-      await new Promise((resolve) => currentPool.waiters.push(resolve));
+      await new Promise((resolve2) => currentPool.waiters.push(resolve2));
     }
   }
   async withMeta(conn, fn) {
