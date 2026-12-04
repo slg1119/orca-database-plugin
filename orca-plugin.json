@@ -55,6 +55,9 @@
         "ui": "html"
       }
     ],
+    "events": [
+      { "on": "workspace.changed" }
+    ],
     "customEditors": [
       {
         "id": "orcadb",
