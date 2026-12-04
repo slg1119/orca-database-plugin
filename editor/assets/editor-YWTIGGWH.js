@@ -2411,6 +2411,25 @@ function statementsAt(sql2, dialect2, selection) {
 }
 
 // src/editor/console/persistence.ts
+var consolePersistenceDelayMs = 400;
+function bindConsoleFlushTriggers(flush, subscribeEditorFlush, pageTarget = window, visibilityTarget = document) {
+  const flushWithoutWaiting = () => {
+    void flush().catch(() => void 0);
+  };
+  const onVisibilityChange = () => {
+    if (visibilityTarget.visibilityState === "hidden") flushWithoutWaiting();
+  };
+  const editorFlush = subscribeEditorFlush(flush);
+  pageTarget.addEventListener("pagehide", flushWithoutWaiting);
+  visibilityTarget.addEventListener("visibilitychange", onVisibilityChange);
+  return {
+    dispose() {
+      pageTarget.removeEventListener("pagehide", flushWithoutWaiting);
+      visibilityTarget.removeEventListener("visibilitychange", onVisibilityChange);
+      editorFlush.dispose();
+    }
+  };
+}
 function isConsoleRecord(value2) {
   if (typeof value2 !== "object" || value2 === null) return false;
   const record = value2;
@@ -2421,7 +2440,7 @@ async function restoreConsole(storage, connId, consoleId) {
   if (!Array.isArray(stored)) return null;
   return stored.find((record) => isConsoleRecord(record) && record.id === consoleId) ?? null;
 }
-function createConsolePersistence(storage, connId, consoleId, delayMs = 1e3) {
+function createConsolePersistence(storage, connId, consoleId, delayMs = consolePersistenceDelayMs) {
   let pending = null;
   let timer = null;
   let writes2 = Promise.resolve();
@@ -24555,6 +24574,20 @@ function ConsoleTab(props) {
     };
     const persistence = createConsolePersistence(storage, conn.id, consoleId);
     persistenceRef.current = persistence;
+    const flushConsole = () => {
+      if (!readyRef.current) return Promise.resolve();
+      persistence.schedule({
+        id: consoleId,
+        title: `Console: ${conn.name}`,
+        sql: editorRef.current?.state.doc.toString() ?? sqlRef.current,
+        schema: schemaRef.current
+      });
+      return persistence.flush();
+    };
+    const flushTriggers = bindConsoleFlushTriggers(
+      flushConsole,
+      (handler) => orca.on("editor.flush", handler)
+    );
     let disposed = false;
     const open = async () => {
       try {
@@ -24606,18 +24639,10 @@ function ConsoleTab(props) {
     return () => {
       disposed = true;
       theme2.dispose();
+      flushTriggers.dispose();
       unsubscribe();
       if (pollingRef.current !== null) clearInterval(pollingRef.current);
-      const view = editorRef.current;
-      if (readyRef.current) {
-        persistence.schedule({
-          id: consoleId,
-          title: `Console: ${conn.name}`,
-          sql: view?.state.doc.toString() ?? sqlRef.current,
-          schema: schemaRef.current
-        });
-        void persistence.flush();
-      }
+      if (readyRef.current) void flushConsole();
       persistence.dispose();
       if (activeJobRef.current) cancel();
       void services2.request("console.close", { consoleId }).catch(() => {
@@ -25205,6 +25230,7 @@ function calculateAggregate(getRow, rowCount, columnCount, selection, availableR
   const result = {
     count: cellCount,
     numericCount,
+    ...numericCount ? { scale } : {},
     ...availableRows ? { loadedCount, partial: loadedCount < cellCount } : {}
   };
   if (!numericCount || min === null || max === null) return result;
@@ -25253,11 +25279,112 @@ function estimateColumnWidths(columns, rows, min = 72, max = 420) {
   });
 }
 
+// src/editor/grid/aggregate.ts
+var integerTypes = /* @__PURE__ */ new Set([
+  "int2",
+  "int4",
+  "int8",
+  "tinyint",
+  "smallint",
+  "mediumint",
+  "int",
+  "integer",
+  "bigint"
+]);
+var numericTypes = /* @__PURE__ */ new Set([
+  ...integerTypes,
+  "decimal",
+  "numeric",
+  "number",
+  "money",
+  "real",
+  "float",
+  "float4",
+  "float8",
+  "double",
+  "binary_float",
+  "binary_double"
+]);
+function baseType(type) {
+  return /^\s*([a-z][a-z0-9_]*)/i.exec(type)?.[1]?.toLowerCase() ?? "";
+}
+function isNumericColumnType(type) {
+  return numericTypes.has(baseType(type));
+}
+function declaredScale(type) {
+  const base2 = baseType(type);
+  if (integerTypes.has(base2)) return 0;
+  if (base2 === "money") return 2;
+  if (!["decimal", "numeric", "number"].includes(base2)) return void 0;
+  const precision = /\(\s*\d+\s*(?:,\s*(\d+)\s*)?\)/.exec(type);
+  if (!precision) return void 0;
+  return Math.min(1e3, Math.max(0, Number(precision[1] ?? 0)));
+}
+function parseDecimal2(value2) {
+  const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(value2.trim());
+  if (!match || !match[2] && !match[3]) return null;
+  const exponent = Number(match[4] ?? 0);
+  if (!Number.isSafeInteger(exponent) || Math.abs(exponent) > 1e3) return null;
+  const fractional = match[3] ?? "";
+  let digits = `${match[2] || "0"}${fractional}`.replace(/^0+(?=\d)/, "");
+  let scale = fractional.length - exponent;
+  if (scale < 0) {
+    digits += "0".repeat(-scale);
+    scale = 0;
+  }
+  return { integer: (match[1] === "-" ? -1n : 1n) * BigInt(digits || "0"), scale };
+}
+function formatAggregateValue(value2, maximumFractionDigits, minimumFractionDigits = 0, locale) {
+  const decimal = parseDecimal2(value2);
+  if (!decimal) return value2;
+  const scale = Math.min(1e3, Math.max(0, Math.trunc(maximumFractionDigits)));
+  const minimumScale = Math.min(scale, Math.max(0, Math.trunc(minimumFractionDigits)));
+  let scaled = decimal.integer;
+  if (decimal.scale > scale) {
+    const divisor = 10n ** BigInt(decimal.scale - scale);
+    const quotient = scaled / divisor;
+    const remainder = scaled % divisor;
+    const roundUp = (remainder < 0n ? -remainder : remainder) * 2n >= divisor;
+    scaled = quotient + (roundUp ? scaled < 0n ? -1n : 1n : 0n);
+  } else if (decimal.scale < scale) {
+    scaled *= 10n ** BigInt(scale - decimal.scale);
+  }
+  const negative = scaled < 0n;
+  const magnitude = negative ? -scaled : scaled;
+  const factor = 10n ** BigInt(scale);
+  const whole = magnitude / factor;
+  let fraction = scale ? (magnitude % factor).toString().padStart(scale, "0") : "";
+  while (fraction.length > minimumScale && fraction.endsWith("0")) fraction = fraction.slice(0, -1);
+  const numberFormat = new Intl.NumberFormat(locale, { useGrouping: true, maximumFractionDigits: 0 });
+  let groupedWhole = numberFormat.format(negative ? -whole : whole);
+  if (negative && whole === 0n && magnitude !== 0n) {
+    const minusSign = new Intl.NumberFormat(locale).formatToParts(-1).find((part) => part.type === "minusSign")?.value ?? "-";
+    groupedWhole = `${minusSign}${groupedWhole}`;
+  }
+  if (!fraction) return groupedWhole;
+  const decimalSeparator = new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).formatToParts(1.1).find((part) => part.type === "decimal")?.value ?? ".";
+  const digitFormat = new Intl.NumberFormat(locale, { useGrouping: false, maximumFractionDigits: 0 });
+  const localizedFraction = [...fraction].map((digit) => digitFormat.format(BigInt(digit))).join("");
+  return `${groupedWhole}${decimalSeparator}${localizedFraction}`;
+}
+function formatAggregateValues(aggregate, columnTypes) {
+  const numericColumns = columnTypes.filter(isNumericColumnType);
+  const declaredScales = numericColumns.map(declaredScale).filter((scale) => scale !== void 0);
+  const observedScale = aggregate.scale ?? 0;
+  const ownScale = declaredScales.length ? Math.max(...declaredScales) : observedScale;
+  const averageScale = numericColumns.length > 0 && numericColumns.every((type) => integerTypes.has(baseType(type))) ? 2 : Math.min((declaredScales.length ? ownScale : observedScale) + 2, 4);
+  return {
+    ...aggregate.sum !== void 0 ? { sum: formatAggregateValue(aggregate.sum, ownScale, ownScale) } : {},
+    ...aggregate.average !== void 0 ? { average: formatAggregateValue(aggregate.average, averageScale) } : {},
+    ...aggregate.min !== void 0 ? { min: formatAggregateValue(aggregate.min, ownScale, ownScale) } : {},
+    ...aggregate.max !== void 0 ? { max: formatAggregateValue(aggregate.max, ownScale, ownScale) } : {}
+  };
+}
+
 // src/editor/grid/Grid.tsx
 var rowHeight = 30;
 var headerHeight = 60;
 var overscan = 8;
-var numericColumn = /(?:^|\b)(?:tinyint|smallint|mediumint|int|integer|bigint|decimal|numeric|number|real|float|double|binary_float|binary_double)(?:\b|\()/i;
 function cellClass(cell, rightAligned) {
   const classes = ["dbx-grid-cell"];
   if (cell === null) classes.push("is-null");
@@ -25617,6 +25744,7 @@ function Grid(props) {
     if (!selectionRowCount || !selectedColumnIndexesForStatus.length) return null;
     return aggregateSelectionFromMap(rows, selection, Math.max(rowCount, loadedEnd), source.columns.length);
   }, [loadedRevision, selection, selectionRowCount, selectedColumnIndexesForStatus.length, source]);
+  const formattedAggregate = aggregate ? formatAggregateValues(aggregate, selectedColumnIndexesForStatus.map((index) => source.columns[index]?.type ?? "")) : null;
   const valueDisplay = wholeValue?.value ?? "";
   let prettyValue = valueDisplay;
   if (wholeValue?.kind === "text") {
@@ -25654,7 +25782,7 @@ function Grid(props) {
         }, children: format === "sql" ? "SQL INSERT" : format.toUpperCase() }, format)) })
       ] }),
       props.toolbar,
-      /* @__PURE__ */ a4("span", { class: "dbx-grid-row-count", children: pageState.total === null ? pageState.hasMore ? `${loadedEnd}+ rows` : formatRowCount(loadedEnd) : formatRowCount(pageState.total) })
+      /* @__PURE__ */ a4("span", { class: "dbx-grid-row-count", children: pageState.total === null ? pageState.hasMore ? `${loadedEnd}+ rows` : formatRowCount(loadedEnd) : props.rowCountLabel?.(pageState.total) ?? formatRowCount(pageState.total) })
     ] }),
     pageState.error && /* @__PURE__ */ a4("div", { class: "dbx-grid-error", role: "alert", children: [
       pageState.error,
@@ -25700,8 +25828,9 @@ function Grid(props) {
                 const cell = row?.[colIndex];
                 const selected = isCellSelected(selection, rowIndex, colIndex, Math.max(rowCount, loadedEnd), source.columns.length);
                 const content2 = row ? displayCell(cell ?? null) : "\u2026";
-                return /* @__PURE__ */ a4("td", { class: `${cellClass(cell, numericColumn.test(column.type))}${selected ? " is-selected" : ""}`, "aria-selected": selected, title: content2, onMouseDown: (event) => {
+                return /* @__PURE__ */ a4("td", { class: `${cellClass(cell, isNumericColumnType(column.type))}${selected ? " is-selected" : ""}`, "aria-selected": selected, title: content2, onPointerDown: (event) => {
                   if (event.button !== 0) return;
+                  event.preventDefault();
                   dragSelection.current = true;
                   applySelection(selectCell(selection, rowIndex, colIndex, event.shiftKey));
                   scrollRef.current?.focus();
@@ -25727,7 +25856,7 @@ function Grid(props) {
       ] })
     ] }),
     /* @__PURE__ */ a4("div", { class: "dbx-grid-status", children: [
-      /* @__PURE__ */ a4("span", { children: aggregate ? `Count ${aggregate.count}${aggregate.partial ? ` (${aggregate.loadedCount} loaded)` : ""}${aggregate.numericCount ? ` \xB7 Sum ${aggregate.sum} \xB7 Avg ${aggregate.average} \xB7 Min ${aggregate.min} \xB7 Max ${aggregate.max}${aggregate.partial ? " (loaded cells)" : ""}` : ""}` : "Select cells to aggregate" }),
+      /* @__PURE__ */ a4("span", { children: aggregate ? `Count ${aggregate.count}${aggregate.partial ? ` (${aggregate.loadedCount} loaded)` : ""}${aggregate.numericCount ? ` \xB7 Sum ${formattedAggregate?.sum} \xB7 Avg ${formattedAggregate?.average} \xB7 Min ${formattedAggregate?.min} \xB7 Max ${formattedAggregate?.max}${aggregate.partial ? " (loaded cells)" : ""}` : ""}` : "Select cells to aggregate" }),
       /* @__PURE__ */ a4("span", { children: copyStatus })
     ] }),
     recordOpen && /* @__PURE__ */ a4("section", { class: "dbx-record-view", children: [
@@ -25837,11 +25966,6 @@ function ResultGrid(props) {
       /* @__PURE__ */ a4("span", { children: "SQL table" }),
       /* @__PURE__ */ a4("input", { value: sqlTableName, "aria-label": "SQL INSERT table name", onInput: (event) => setSqlTableName(event.currentTarget.value) })
     ] }),
-    /* @__PURE__ */ a4("span", { class: "dbx-result-row-count", children: formatRowCount(props.rowCount, "buffered") }),
-    props.truncated && /* @__PURE__ */ a4("span", { class: "dbx-result-truncated", children: [
-      "truncated at ",
-      formatRowCount(props.rowCount)
-    ] }),
     props.truncated && props.onFetchAll && /* @__PURE__ */ a4("button", { type: "button", onClick: props.onFetchAll, children: "Fetch all" }),
     readyExport && /* @__PURE__ */ a4("span", { class: "dbx-export-status", children: readyExport.truncated ? `Export ready \xB7 ${formatRowCount(readyExport.rows)} \xB7 truncated` : `Export ready \xB7 ${formatRowCount(readyExport.rows)}` }),
     readyExport && /* @__PURE__ */ a4("button", { type: "button", onClick: () => {
@@ -25851,7 +25975,7 @@ function ResultGrid(props) {
       }).catch((error) => props.services.notify(error instanceof Error ? error.message : String(error), "error"));
     }, children: "Save\u2026" })
   ] });
-  return /* @__PURE__ */ a4(Grid, { source, sort, onSortChange: setSort, filter, onFilterChange: setFilter, services: props.services, toolbar, onExport: exportResult });
+  return /* @__PURE__ */ a4(Grid, { source, sort, onSortChange: setSort, filter, onFilterChange: setFilter, services: props.services, toolbar, rowCountLabel: props.truncated ? (count) => `${count.toLocaleString()} of ${props.rowCount.toLocaleString()}+ rows (truncated)` : void 0, onExport: exportResult });
 }
 
 // src/editor/table/TableTab.tsx

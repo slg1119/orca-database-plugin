@@ -24,12 +24,11 @@ import {
 import type { FilterDraftState, GridSelection } from './gridLogic.ts'
 import type { GridFilterState, GridPage, GridSortState, GridSource } from './types.ts'
 import { formatRowCount } from '../row-count.ts'
+import { formatAggregateValues, isNumericColumnType } from './aggregate.ts'
 
 const rowHeight = 30
 const headerHeight = 60
 const overscan = 8
-const numericColumn = /(?:^|\b)(?:tinyint|smallint|mediumint|int|integer|bigint|decimal|numeric|number|real|float|double|binary_float|binary_double)(?:\b|\()/i
-
 type ContextMenuState = { x: number; y: number; row: number; col: number }
 type CopyBuffer = { source: GridSource; selection: GridSelection; rows: Map<number, Cell[]> }
 type Props = {
@@ -40,6 +39,7 @@ type Props = {
   onFilterChange(next: GridFilterState): void
   services: EditorServices
   toolbar?: ComponentChildren
+  rowCountLabel?: (count: number) => string
   onExport?(format: ExportFormat): void
 }
 
@@ -418,6 +418,9 @@ export function Grid(props: Props): JSX.Element {
   // The page map is replaced on each load. Keep the aggregate tied to its revision.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadedRevision, selection, selectionRowCount, selectedColumnIndexesForStatus.length, source])
+  const formattedAggregate = aggregate
+    ? formatAggregateValues(aggregate, selectedColumnIndexesForStatus.map(index => source.columns[index]?.type ?? ''))
+    : null
   const valueDisplay = wholeValue?.value ?? ''
   let prettyValue = valueDisplay
   if (wholeValue?.kind === 'text') {
@@ -454,7 +457,7 @@ export function Grid(props: Props): JSX.Element {
       {props.toolbar}
       <span class="dbx-grid-row-count">{pageState.total === null
         ? pageState.hasMore ? `${loadedEnd}+ rows` : formatRowCount(loadedEnd)
-        : formatRowCount(pageState.total)}</span>
+        : props.rowCountLabel?.(pageState.total) ?? formatRowCount(pageState.total)}</span>
     </div>
     {pageState.error && <div class="dbx-grid-error" role="alert">{pageState.error}<button type="button" onClick={() => void requestPage(Math.floor(startRow / LIMITS.pageRows))}>Retry</button></div>}
     <div class="dbx-grid-body-row">
@@ -498,8 +501,9 @@ export function Grid(props: Props): JSX.Element {
                   const cell = row?.[colIndex]
                   const selected = isCellSelected(selection, rowIndex, colIndex, Math.max(rowCount, loadedEnd), source.columns.length)
                   const content = row ? displayCell(cell ?? null) : '…'
-                  return <td key={`${column.name}-${colIndex}`} class={`${cellClass(cell, numericColumn.test(column.type))}${selected ? ' is-selected' : ''}`} aria-selected={selected} title={content} onMouseDown={event => {
+                  return <td key={`${column.name}-${colIndex}`} class={`${cellClass(cell, isNumericColumnType(column.type))}${selected ? ' is-selected' : ''}`} aria-selected={selected} title={content} onPointerDown={event => {
                     if (event.button !== 0) return
+                    event.preventDefault()
                     dragSelection.current = true
                     applySelection(selectCell(selection, rowIndex, colIndex, event.shiftKey))
                     scrollRef.current?.focus()
@@ -523,7 +527,7 @@ export function Grid(props: Props): JSX.Element {
       </aside>}
     </div>
     <div class="dbx-grid-status">
-      <span>{aggregate ? `Count ${aggregate.count}${aggregate.partial ? ` (${aggregate.loadedCount} loaded)` : ''}${aggregate.numericCount ? ` · Sum ${aggregate.sum} · Avg ${aggregate.average} · Min ${aggregate.min} · Max ${aggregate.max}${aggregate.partial ? ' (loaded cells)' : ''}` : ''}` : 'Select cells to aggregate'}</span>
+      <span>{aggregate ? `Count ${aggregate.count}${aggregate.partial ? ` (${aggregate.loadedCount} loaded)` : ''}${aggregate.numericCount ? ` · Sum ${formattedAggregate?.sum} · Avg ${formattedAggregate?.average} · Min ${formattedAggregate?.min} · Max ${formattedAggregate?.max}${aggregate.partial ? ' (loaded cells)' : ''}` : ''}` : 'Select cells to aggregate'}</span>
       <span>{copyStatus}</span>
     </div>
     {recordOpen && <section class="dbx-record-view">

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  bindConsoleFlushTriggers,
+  consolePersistenceDelayMs,
   createConsolePersistence,
   restoreConsole,
   type ConsoleRecord,
@@ -34,4 +36,38 @@ test('console persistence debounces writes and flushes the newest console state'
     { id: 'console-1', title: 'SQL', sql: 'SELECT 2', schema: 'public' },
   ])
   persistence.dispose()
+})
+
+test('console persistence flushes on page hide, hidden visibility, and Orca editor flush', async () => {
+  assert.equal(consolePersistenceDelayMs, 400)
+  const pageTarget = new EventTarget()
+  class VisibilityTarget extends EventTarget {
+    visibilityState: DocumentVisibilityState = 'visible'
+  }
+  const visibilityTarget = new VisibilityTarget()
+  let flushCount = 0
+  const editorFlush: { current?: () => Promise<void> } = {}
+  let editorFlushDisposed = false
+  const triggers = bindConsoleFlushTriggers(
+    async () => { flushCount++ },
+    (handler) => {
+      editorFlush.current = handler
+      return { dispose: () => { editorFlushDisposed = true } }
+    },
+    pageTarget,
+    visibilityTarget,
+  )
+
+  pageTarget.dispatchEvent(new Event('pagehide'))
+  visibilityTarget.dispatchEvent(new Event('visibilitychange'))
+  visibilityTarget.visibilityState = 'hidden'
+  visibilityTarget.dispatchEvent(new Event('visibilitychange'))
+  await editorFlush.current?.()
+  assert.equal(flushCount, 3)
+
+  triggers.dispose()
+  assert.equal(editorFlushDisposed, true)
+  pageTarget.dispatchEvent(new Event('pagehide'))
+  visibilityTarget.dispatchEvent(new Event('visibilitychange'))
+  assert.equal(flushCount, 3)
 })
