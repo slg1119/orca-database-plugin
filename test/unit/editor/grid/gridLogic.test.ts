@@ -18,7 +18,7 @@ import {
   selectionToTsv,
   selectionToTsvFromMap
 } from '../../../../src/editor/grid/gridLogic.ts'
-import { formatAggregateValues } from '../../../../src/editor/grid/aggregate.ts'
+import { formatAggregateValues, isNumericColumnType } from '../../../../src/editor/grid/aggregate.ts'
 
 function source(rows: Cell[][], calls: number[] = []): GridSource {
   const columns: Column[] = [{ name: 'id', type: 'integer' }, { name: 'amount', type: 'numeric' }]
@@ -191,6 +191,19 @@ test('aggregate display limits integer averages to two decimals without changing
     min: '3,627,203',
     max: '3,627,204'
   })
+})
+
+test('numeric column types cover PostgreSQL, MySQL and Oracle names', () => {
+  for (const type of [
+    'int2', 'int4', 'int8', 'smallint', 'integer', 'bigint', 'numeric(20,4)', 'decimal(12,2)',
+    'float4', 'float8', 'real', 'double precision', 'money', 'TINYINT', 'MEDIUMINT', 'INT', 'BIGINT',
+    'DECIMAL', 'FLOAT', 'DOUBLE', 'NUMBER', 'NUMBER(10,2)', 'BINARY_FLOAT', 'BINARY_DOUBLE'
+  ]) {
+    assert.equal(isNumericColumnType(type), true, type)
+  }
+  for (const type of ['text', 'varchar(20)', 'timestamp with time zone', 'bytea']) {
+    assert.equal(isNumericColumnType(type), false, type)
+  }
 })
 
 test('sort cycles asc, desc, none and shift-click adds a secondary sort', () => {
