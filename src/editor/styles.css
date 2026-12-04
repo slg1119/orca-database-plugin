@@ -304,6 +304,10 @@ kbd { min-width: max-content; border: 1px solid var(--dbx-line); border-radius: 
 .tab-panel { overflow: hidden; }
 .ide-shell .dbx-console { border-top-width: 0 !important; min-height: 0; }
 .ide-shell .dbx-console-toolbar { display: none; }
+/* The hidden toolbar leaves the grid, so pin the rest to their rows or they shift up one track. */
+.ide-shell .dbx-console > .dbx-editor-area { grid-row: 2; }
+.ide-shell .dbx-console > .dbx-console-splitter { grid-row: 3; }
+.ide-shell .dbx-console > .dbx-output-area { grid-row: 4; }
 .ide-shell .dbx-console-splitter { border-top: 1px solid var(--dbx-line); }
 .ide-shell .dbx-output-area { display: flex; flex-direction: column; }
 .ide-shell .dbx-result-tabs { flex: 0 0 34px; height: 34px; padding: 0 6px; }
