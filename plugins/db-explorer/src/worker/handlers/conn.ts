@@ -1,4 +1,3 @@
-import type { LocalOverrides } from '../../shared/model.ts'
 import { appError } from '../../shared/protocol.ts'
 import type { WorkerContext } from './context.ts'
 import { requireConn } from './context.ts'
@@ -38,7 +37,7 @@ export function registerConnHandlers(context: WorkerContext): void {
   orca.panels.handle('conn.saveLocal', async input => {
     const connId = requireConnId(input?.connId)
     if (!input.local || typeof input.local !== 'object' || Array.isArray(input.local)) throw appError('invalid', 'Local settings are required')
-    await credentials.saveLocal(connId, input.local as LocalOverrides, input.secrets)
+    await credentials.saveLocal(connId, input.local, input.secrets)
     await sessions.disconnect(connId)
     return null
   })
