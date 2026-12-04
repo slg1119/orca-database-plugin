@@ -19,15 +19,64 @@ let colorScheme: 'light' | 'dark' = new URLSearchParams(window.location.search).
 let documentText = serializeOrcadb({ format: 1, connections: sampleConnections })
 let replaceSessionDocument: ((text: string) => void) | null = null
 
+const themeVariables: Record<'light' | 'dark', Record<string, string>> = {
+  light: {
+    '--orca-background': '#ffffff',
+    '--orca-foreground': '#20242c',
+    '--orca-card': '#ffffff',
+    '--orca-card-foreground': '#20242c',
+    '--orca-popover': '#ffffff',
+    '--orca-popover-foreground': '#20242c',
+    '--orca-primary': '#315fcb',
+    '--orca-primary-foreground': '#ffffff',
+    '--orca-secondary': '#f0f2f5',
+    '--orca-secondary-foreground': '#20242c',
+    '--orca-muted': '#f3f4f6',
+    '--orca-muted-foreground': '#707789',
+    '--orca-accent': '#edf0f6',
+    '--orca-accent-foreground': '#20242c',
+    '--orca-destructive': '#c63636',
+    '--orca-destructive-foreground': '#ffffff',
+    '--orca-border': '#d9dde5',
+    '--orca-input': '#c5cad4',
+    '--orca-ring': '#315fcb',
+    '--orca-radius': '.625rem',
+    '--orca-font-sans': '"Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+    '--orca-font-mono': '"SF Mono", SFMono-Regular, ui-monospace, Menlo, monospace',
+  },
+  dark: {
+    '--orca-background': '#10141c',
+    '--orca-foreground': '#bfbdb6',
+    '--orca-card': '#0b0e14',
+    '--orca-card-foreground': '#bfbdb6',
+    '--orca-popover': '#141821',
+    '--orca-popover-foreground': '#798192',
+    '--orca-primary': '#e6b450',
+    '--orca-primary-foreground': '#5d481c',
+    '--orca-secondary': '#1f242e',
+    '--orca-secondary-foreground': '#bfbdb6',
+    '--orca-muted': '#10141c',
+    '--orca-muted-foreground': '#767e8f',
+    '--orca-accent': '#1e242f',
+    '--orca-accent-foreground': '#bfbdb6',
+    '--orca-destructive': '#ff6568',
+    '--orca-destructive-foreground': '#450a0a',
+    '--orca-border': '#1b1f29',
+    '--orca-input': '#5a637833',
+    '--orca-ring': '#e6b450',
+    '--orca-radius': '.625rem',
+    '--orca-font-sans': '"Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+    '--orca-font-mono': '"SF Mono", SFMono-Regular, ui-monospace, Menlo, monospace',
+  },
+}
+
 function emit<T>(listeners: Map<string, Set<(payload: T) => void>>, name: string, payload: T) {
   for (const listener of listeners.get(name) ?? []) listener(payload)
 }
 
 function applyThemeColors() {
-  const dark = colorScheme === 'dark'
   const root = document.documentElement.style
-  root.setProperty('--orca-background', dark ? '#171b21' : '#ffffff')
-  root.setProperty('--orca-foreground', dark ? '#e4e9f0' : '#20242c')
+  for (const [name, value] of Object.entries(themeVariables[colorScheme])) root.setProperty(name, value)
 }
 
 function toggleTheme() {

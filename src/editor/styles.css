@@ -3,25 +3,38 @@
 
 :root {
   color-scheme: light;
-  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: var(--dbx-font-sans);
   font-size: 13px;
   --dbx-bg: var(--orca-background, #fff);
   --dbx-fg: var(--orca-foreground, #20242c);
-  --dbx-surface: color-mix(in srgb, var(--dbx-bg) 96%, var(--dbx-fg));
-  --dbx-surface-soft: color-mix(in srgb, var(--dbx-bg) 90%, var(--dbx-fg));
-  --dbx-line: color-mix(in srgb, var(--dbx-bg) 78%, var(--dbx-fg));
-  --dbx-muted: color-mix(in srgb, var(--dbx-fg) 62%, var(--dbx-bg));
-  --dbx-accent: color-mix(in srgb, #4268d5 88%, var(--dbx-bg));
-  --dbx-accent-fg: #fff;
-  --dbx-danger: color-mix(in srgb, #c63636 90%, var(--dbx-bg));
+  --dbx-surface: var(--orca-card, color-mix(in srgb, var(--dbx-bg) 96%, var(--dbx-fg)));
+  --dbx-surface-fg: var(--orca-card-foreground, var(--dbx-fg));
+  --dbx-popover: var(--orca-popover, var(--dbx-surface));
+  --dbx-popover-fg: var(--orca-popover-foreground, var(--dbx-fg));
+  --dbx-secondary: var(--orca-secondary, color-mix(in srgb, var(--dbx-bg) 92%, var(--dbx-fg)));
+  --dbx-secondary-fg: var(--orca-secondary-foreground, var(--dbx-fg));
+  --dbx-muted-bg: var(--orca-muted, var(--dbx-bg));
+  --dbx-muted: var(--orca-muted-foreground, color-mix(in srgb, var(--dbx-fg) 62%, var(--dbx-bg)));
+  --dbx-surface-soft: var(--orca-accent, color-mix(in srgb, var(--dbx-bg) 90%, var(--dbx-fg)));
+  --dbx-surface-soft-fg: var(--orca-accent-foreground, var(--dbx-fg));
+  --dbx-line: var(--orca-border, color-mix(in srgb, var(--dbx-bg) 78%, var(--dbx-fg)));
+  --dbx-accent: var(--orca-primary, color-mix(in srgb, #4268d5 88%, var(--dbx-bg)));
+  --dbx-accent-fg: var(--orca-primary-foreground, #fff);
+  --dbx-danger: var(--orca-destructive, color-mix(in srgb, #c63636 90%, var(--dbx-bg)));
+  --dbx-danger-fg: var(--orca-destructive-foreground, #fff);
   --dbx-danger-soft: color-mix(in srgb, var(--dbx-danger) 12%, var(--dbx-bg));
   --dbx-warning: color-mix(in srgb, #ad6c10 90%, var(--dbx-bg));
   --dbx-warning-fg: color-mix(in srgb, #583800 88%, var(--dbx-bg));
   --dbx-warning-line: color-mix(in srgb, var(--dbx-warning) 42%, var(--dbx-line));
   --dbx-warning-soft: color-mix(in srgb, var(--dbx-warning) 12%, var(--dbx-bg));
-  --dbx-selection: color-mix(in srgb, var(--dbx-accent) 20%, var(--dbx-bg));
-  --dbx-null: var(--dbx-muted);
-  --dbx-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --dbx-selection: color-mix(in srgb, var(--dbx-surface-soft) 72%, var(--dbx-bg));
+  --dbx-null: color-mix(in srgb, var(--dbx-muted) 76%, var(--dbx-bg));
+  --dbx-zebra: color-mix(in srgb, var(--dbx-surface-soft) 35%, var(--dbx-surface));
+  --dbx-input: var(--orca-input, var(--dbx-line));
+  --dbx-ring: var(--orca-ring, var(--dbx-accent));
+  --dbx-radius: var(--orca-radius, .625rem);
+  --dbx-font-sans: var(--orca-font-sans, Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  --dbx-mono: var(--orca-font-mono, "SF Mono", SFMono-Regular, ui-monospace, Menlo, Consolas, monospace);
   --dbx-success: color-mix(in srgb, #258755 88%, var(--dbx-bg));
   --dbx-connection-red: #dc4a4a;
   --dbx-connection-orange: #d98224;
@@ -35,15 +48,13 @@
 
 html.dark {
   color-scheme: dark;
-  --dbx-accent: color-mix(in srgb, #91adff 88%, var(--dbx-bg));
-  --dbx-accent-fg: #171b21;
-  --dbx-danger: color-mix(in srgb, #ff8589 90%, var(--dbx-bg));
   --dbx-danger-soft: color-mix(in srgb, var(--dbx-danger) 18%, var(--dbx-bg));
-  --dbx-warning: color-mix(in srgb, #ffc96b 88%, var(--dbx-bg));
+  --dbx-warning: color-mix(in srgb, #e6b450 88%, var(--dbx-bg));
   --dbx-warning-fg: #ffe2a8;
   --dbx-warning-line: color-mix(in srgb, var(--dbx-warning) 46%, var(--dbx-line));
   --dbx-warning-soft: color-mix(in srgb, var(--dbx-warning) 17%, var(--dbx-bg));
-  --dbx-selection: color-mix(in srgb, var(--dbx-accent) 28%, var(--dbx-bg));
+  --dbx-selection: color-mix(in srgb, var(--dbx-surface-soft) 82%, var(--dbx-bg));
+  --dbx-zebra: color-mix(in srgb, var(--dbx-surface-soft) 42%, var(--dbx-surface));
   --dbx-success: color-mix(in srgb, #6bd6a1 88%, var(--dbx-bg));
 }
 
@@ -51,22 +62,22 @@ html.dark {
 html, body, #root { width: 100%; height: 100%; min-height: 0; margin: 0; }
 body { overflow: hidden; }
 button, input, select { font: inherit; color: inherit; }
-button { min-height: 30px; border: 1px solid var(--dbx-line); border-radius: 6px; background: var(--dbx-surface); padding: 5px 10px; cursor: pointer; }
-button:hover:not(:disabled) { background: var(--dbx-surface-soft); }
+button { min-height: 30px; border: 1px solid var(--dbx-line); border-radius: var(--dbx-radius); background: var(--dbx-secondary); color: var(--dbx-secondary-fg); padding: 5px 10px; cursor: pointer; }
+button:hover:not(:disabled) { background: var(--dbx-surface-soft); color: var(--dbx-surface-soft-fg); }
 button:disabled { cursor: not-allowed; opacity: .55; }
 button.primary { background: var(--dbx-accent); border-color: var(--dbx-accent); color: var(--dbx-accent-fg); }
 button.primary:hover:not(:disabled) { filter: brightness(.94); }
-button.danger { background: var(--dbx-danger); color: var(--dbx-accent-fg); border-color: var(--dbx-danger); }
-button:focus-visible, input:focus-visible, select:focus-visible, [role="treeitem"]:focus-visible { outline: 2px solid var(--dbx-accent); outline-offset: 2px; }
-input, select { width: 100%; min-height: 32px; border: 1px solid var(--dbx-line); border-radius: 5px; background: var(--dbx-surface); padding: 6px 8px; }
+button.danger { background: var(--dbx-danger); color: var(--dbx-danger-fg); border-color: var(--dbx-danger); }
+button:focus-visible, input:focus-visible, select:focus-visible, [role="treeitem"]:focus-visible { outline: 2px solid var(--dbx-ring); outline-offset: 2px; }
+input, select { width: 100%; min-height: 32px; border: 1px solid var(--dbx-input); border-radius: var(--dbx-radius); background: var(--dbx-surface); color: var(--dbx-surface-fg); padding: 6px 8px; }
 input[type="checkbox"] { width: 15px; min-height: 15px; accent-color: var(--dbx-accent); }
 
 .app-shell { width: 100%; height: 100%; display: flex; flex-direction: column; min-height: 0; background: var(--dbx-bg); }
-.app-header { height: 54px; flex: 0 0 54px; display: flex; align-items: center; gap: 10px; padding: 0 18px; border-bottom: 1px solid var(--dbx-line); background: var(--dbx-surface); }
+.app-header { height: 54px; flex: 0 0 54px; display: flex; align-items: center; gap: 10px; padding: 0 18px; border-bottom: 1px solid var(--dbx-line); background: var(--dbx-surface); color: var(--dbx-surface-fg); }
 .brand-mark { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; background: var(--dbx-accent); color: var(--dbx-accent-fg); font-weight: 750; letter-spacing: -.04em; }
 .brand-title { display: flex; flex-direction: column; gap: 1px; line-height: 1.2; }
 .brand-title span { color: var(--dbx-muted); font-size: 11px; }
-.readonly-banner { margin-left: auto; border-radius: 5px; background: var(--dbx-surface-soft); padding: 5px 9px; color: var(--dbx-muted); font-size: 11px; }
+.readonly-banner { margin-left: auto; border-radius: 5px; background: var(--dbx-muted-bg); padding: 5px 9px; color: var(--dbx-muted); font-size: 11px; }
 .header-add { margin-left: auto; }
 .readonly-banner + .header-add { margin-left: 0; }
 
@@ -83,7 +94,7 @@ input[type="checkbox"] { width: 15px; min-height: 15px; accent-color: var(--dbx-
 .tree-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .tree-label.connection { font-weight: 600; }
 .tree-label.group { color: var(--dbx-muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
-.tree-label.detail { color: var(--dbx-muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+.tree-label.detail { color: var(--dbx-muted); font-family: var(--dbx-mono); font-size: 11px; }
 .driver-label { margin-left: auto; color: var(--dbx-muted); font-size: 10px; }
 .connection-dot { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: var(--dbx-accent); }
 .connection-dot.red { background: var(--dbx-connection-red); }.connection-dot.orange { background: var(--dbx-connection-orange); }.connection-dot.yellow { background: var(--dbx-connection-yellow); }.connection-dot.green { background: var(--dbx-connection-green); }.connection-dot.blue { background: var(--dbx-connection-blue); }.connection-dot.purple { background: var(--dbx-connection-purple); }
@@ -96,8 +107,8 @@ input[type="checkbox"] { width: 15px; min-height: 15px; accent-color: var(--dbx-
 .explorer-resizer { position: absolute; top: 0; right: -3px; bottom: 0; z-index: 3; width: 6px; cursor: col-resize; touch-action: none; }
 .explorer-resizer:hover { background: color-mix(in srgb, var(--dbx-accent) 35%, transparent); }
 .menu-dismiss { position: fixed; inset: 0; z-index: 20; width: 100%; height: 100%; border: 0; padding: 0; background: transparent; }
-.context-menu { position: fixed; z-index: 21; min-width: 170px; display: flex; flex-direction: column; padding: 5px; border: 1px solid var(--dbx-line); border-radius: 8px; background: var(--dbx-surface); box-shadow: 0 8px 24px rgb(0 0 0 / 12%); }
-.context-menu button { min-height: 30px; border: 0; text-align: left; }
+.context-menu { position: fixed; z-index: 21; min-width: 170px; display: flex; flex-direction: column; padding: 5px; border: 1px solid var(--dbx-line); border-radius: var(--dbx-radius); background: var(--dbx-popover); color: var(--dbx-popover-fg); box-shadow: 0 8px 24px rgb(0 0 0 / 12%); }
+.context-menu button { min-height: 30px; border: 0; color: inherit; text-align: left; }
 
 .editor-workspace { min-width: 0; flex: 1; display: flex; flex-direction: column; }
 .tab-strip { display: flex; align-items: stretch; height: 42px; flex: 0 0 42px; border-bottom: 1px solid var(--dbx-line); background: color-mix(in srgb, var(--dbx-bg) 96%, var(--dbx-accent)); }
@@ -105,7 +116,7 @@ input[type="checkbox"] { width: 15px; min-height: 15px; accent-color: var(--dbx-
 .tab-chip { display: flex; flex: 0 0 auto; align-items: center; border-right: 1px solid var(--dbx-line); border-bottom: 2px solid transparent; }
 .tab-chip.active { border-bottom-color: var(--dbx-accent); background: var(--dbx-surface); }
 .tab-chip > button[role="tab"] { display: flex; align-items: center; gap: 8px; min-width: 85px; max-width: 230px; height: 40px; border: 0; border-radius: 0; padding: 0 8px 0 12px; background: transparent; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tab-kind { color: var(--dbx-muted); font-family: ui-monospace, monospace; font-size: 11px; }
+.tab-kind { color: var(--dbx-muted); font-family: var(--dbx-mono); font-size: 11px; }
 .tab-close { width: 25px; min-width: 25px; min-height: 26px; margin-right: 5px; border: 0; padding: 0; background: transparent; color: var(--dbx-muted); font-size: 17px; }
 .tab-close:hover { color: var(--dbx-fg); }
 .tab-add { align-self: center; margin: 0 8px; }
@@ -147,7 +158,7 @@ input[type="checkbox"] { width: 15px; min-height: 15px; accent-color: var(--dbx-
 .schema-filter .muted { flex-basis: 100%; margin: 0; }
 .muted { color: var(--dbx-muted); }.small { font-size: 11px; }
 
-.ddl-source { min-height: 220px; margin: 0; padding: 22px 0; overflow: auto; font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; tab-size: 2; }
+.ddl-source { min-height: 220px; margin: 0; padding: 22px 0; overflow: auto; font: 12px/1.6 var(--dbx-mono); white-space: pre; tab-size: 2; }
 .loading-line { display: flex; align-items: center; gap: 8px; color: var(--dbx-muted); padding: 20px 0; }
 .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--dbx-line); border-top-color: var(--dbx-accent); border-radius: 50%; animation: spin .7s linear infinite; }
 .small-spinner { width: 11px; height: 11px; margin-left: auto; }
@@ -158,10 +169,10 @@ input[type="checkbox"] { width: 15px; min-height: 15px; accent-color: var(--dbx-
 .document-error h1, .frame-message h1 { margin: 8px 0; font-size: 25px; letter-spacing: -.04em; }
 .document-error > p:not(.eyebrow), .frame-message > p { color: var(--dbx-muted); line-height: 1.6; }
 .document-error pre { max-height: 200px; overflow: auto; padding: 12px; border-radius: 7px; background: var(--dbx-surface-soft); color: var(--dbx-danger); white-space: pre-wrap; overflow-wrap: anywhere; }
-.error-mark { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; background: var(--dbx-danger); color: var(--dbx-accent-fg); font-weight: 700; }
+.error-mark { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; background: var(--dbx-danger); color: var(--dbx-danger-fg); font-weight: 700; }
 
 .modal-backdrop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 20px; background: rgb(0 0 0 / 38%); }
-.modal { width: min(440px, 100%); padding: 22px; border: 1px solid var(--dbx-line); border-radius: 12px; background: var(--dbx-surface); box-shadow: 0 18px 55px rgb(0 0 0 / 18%); }
+.modal { width: min(440px, 100%); padding: 22px; border: 1px solid var(--dbx-line); border-radius: var(--dbx-radius); background: var(--dbx-surface); color: var(--dbx-surface-fg); box-shadow: 0 18px 55px rgb(0 0 0 / 18%); }
 .modal h2 { margin: 0 0 8px; font-size: 18px; }
 .modal p { color: var(--dbx-muted); line-height: 1.5; }
 .modal form { display: flex; flex-direction: column; gap: 11px; }
