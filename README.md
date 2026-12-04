@@ -30,8 +30,12 @@ plain `.orcadb` file that can be saved with your project.
 ## Reopen the last workspace
 
 Use the **DB** status-bar button, run **Open last database workspace** from the
-command palette, or press **⌘/Ctrl+Shift+D**. This searches local workspaces
-only; remote and WSL workspaces are not included.
+command palette, or press **⌘/Ctrl+Shift+D**. It opens the last database file
+recorded for the workspace you are looking at in a new tab, without switching
+workspaces. If that workspace has no saved file, DB Explorer tries the globally
+last file in the current workspace; if Orca cannot open it there, it switches
+to the workspace containing the file. The fallback search includes local
+workspaces only; remote and WSL workspaces are not included.
 
 ## Saving
 

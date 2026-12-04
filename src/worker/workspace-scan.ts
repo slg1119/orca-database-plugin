@@ -16,12 +16,13 @@ export type WorkspaceScanCandidate = {
 
 export type WorkspaceFingerprint = { sha256: string; size: number }
 
-export type WorkspaceFileMatch = {
-  workspaceId: string
+export type WorkspaceFileRecord = {
   path: string
   name: string
   at: number
 }
+
+export type WorkspaceFileMatch = WorkspaceFileRecord & { workspaceId: string }
 
 type ScannedFile = { path: string; mtimeMs: number }
 
