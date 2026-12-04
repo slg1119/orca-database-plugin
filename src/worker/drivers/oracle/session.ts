@@ -1,7 +1,7 @@
 import type { ExecOptions, ExecOutcome, ResolvedTarget, Session } from '../driver.ts'
 import type { OracleConnection } from './native.ts'
 import { oracledb } from './native.ts'
-import { columnFromMetadata, fetchTypeHandler, toRawValue } from './values.ts'
+import { columnFromMetadata, fetchTypeHandler, temporalText, toRawValue } from './values.ts'
 import { safeError } from './errors.ts'
 
 export function sessionSetupSql(_readOnly: boolean): string[] {
@@ -37,6 +37,7 @@ export function makeSession(connection: OracleConnection, target: ResolvedTarget
       running = true
       try {
         const normalized = normalizeSql(sql)
+        const maxRows = Math.max(0, Math.floor(options.maxRows))
         const result = await connection.execute(normalized, options.params ?? [], {
           resultSet: true,
           outFormat: oracledb.OUT_FORMAT_ARRAY,
@@ -50,10 +51,16 @@ export function makeSession(connection: OracleConnection, target: ResolvedTarget
           return { kind: 'ok' }
         }
         const cursor = result.resultSet
+        for (const metadata of cursor.metaData) {
+          const type = (metadata.dbTypeName ?? metadata.dbType.columnTypeName).toUpperCase()
+          if (type === 'DATE' || type.startsWith('TIMESTAMP')) {
+            metadata.converter = value => temporalText(value, type)
+          }
+        }
         try {
-          const fetched = await cursor.getRows(Math.max(0, options.maxRows) + 1)
-          const truncated = fetched.length > options.maxRows
-          const rows = (truncated ? fetched.slice(0, options.maxRows) : fetched)
+          const fetched = await cursor.getRows(maxRows + 1)
+          const truncated = fetched.length > maxRows
+          const rows = (truncated ? fetched.slice(0, maxRows) : fetched)
             .map(row => row.map(toRawValue))
           return {
             kind: 'rows',
@@ -91,7 +98,7 @@ export async function openConnection(target: ResolvedTarget): Promise<Session> {
     return session
   } catch (error) {
     await connection?.close().catch(() => undefined)
-    throw safeError(error, target, true)
+    throw safeError(error, target)
   }
 }
 

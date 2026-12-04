@@ -23,11 +23,11 @@ export function describeError(error: unknown): DriverErrorInfo {
   return { code, message, ...(typeof e.offset === 'number' && e.offset > 0 ? { position: e.offset } : {}) }
 }
 
-export function safeError(error: unknown, target: ResolvedTarget, connecting = false): Error {
+export function safeError(error: unknown, target: ResolvedTarget): Error {
   const e = details(error)
   const description = describeError(error)
   let message = description.message
-  if ((connecting || description.code === 'network') && description.code === 'network') {
+  if (description.code === 'network') {
     message = target.host + ':' + target.port + ': ' + message
   }
   if (target.password) message = message.replaceAll(target.password, '[redacted]')

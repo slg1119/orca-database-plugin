@@ -53,3 +53,17 @@ export function toRawValue(value: unknown): RawValue {
   }
   return String(value)
 }
+
+function pad(value: number, length = 2): string {
+  return String(value).padStart(length, '0')
+}
+
+export function temporalText(value: unknown, type: string): string {
+  if (!(value instanceof Date)) return String(value)
+  const normalized = type.toUpperCase()
+  if (normalized.includes('WITH TIME ZONE') || normalized.includes('WITH LOCAL TIME ZONE')) {
+    return value.toISOString()
+  }
+  const local = `${pad(value.getFullYear(), 4)}-${pad(value.getMonth() + 1)}-${pad(value.getDate())} ${pad(value.getHours())}:${pad(value.getMinutes())}:${pad(value.getSeconds())}`
+  return normalized === 'DATE' ? local : local + '.' + pad(value.getMilliseconds(), 3)
+}

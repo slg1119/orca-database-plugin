@@ -31,10 +31,10 @@ function placeholders(start: number, count: number): string {
 
 export const introspect: Introspector = {
   async schemas(session): Promise<{ schemas: SchemaInfo[]; current: string | null }> {
-    const [schemaRows, currentRows] = await Promise.all([
-      rows(session, `SELECT USERNAME AS NAME, ORACLE_MAINTAINED AS IS_SYSTEM FROM ALL_USERS ORDER BY USERNAME`),
-      rows(session, `SELECT SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS CURRENT_SCHEMA FROM DUAL`, [], 1),
-    ])
+    const schemaRows = await rows(
+      session, `SELECT USERNAME AS NAME, ORACLE_MAINTAINED AS IS_SYSTEM FROM ALL_USERS ORDER BY USERNAME`)
+    const currentRows = await rows(
+      session, `SELECT SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS CURRENT_SCHEMA FROM DUAL`, [], 1)
     return {
       schemas: schemaRows.map(row => ({ name: text(row, 'NAME'), isSystem: text(row, 'IS_SYSTEM') === 'Y' })),
       current: nullableText(currentRows[0] ?? {}, 'CURRENT_SCHEMA'),
@@ -42,11 +42,12 @@ export const introspect: Introspector = {
   },
 
   async objects(session, schema): Promise<ObjectList> {
-    const [tableRows, viewRows, matviewRows] = await Promise.all([
-      rows(session, `SELECT t.TABLE_NAME AS NAME, c.COMMENTS FROM ALL_TABLES t LEFT JOIN ALL_TAB_COMMENTS c ON c.OWNER=t.OWNER AND c.TABLE_NAME=t.TABLE_NAME WHERE t.OWNER=:1 ORDER BY t.TABLE_NAME`, [schema]),
-      rows(session, `SELECT v.VIEW_NAME AS NAME, c.COMMENTS FROM ALL_VIEWS v LEFT JOIN ALL_TAB_COMMENTS c ON c.OWNER=v.OWNER AND c.TABLE_NAME=v.VIEW_NAME WHERE v.OWNER=:1 ORDER BY v.VIEW_NAME`, [schema]),
-      rows(session, `SELECT m.MVIEW_NAME AS NAME, c.COMMENTS FROM ALL_MVIEWS m LEFT JOIN ALL_TAB_COMMENTS c ON c.OWNER=m.OWNER AND c.TABLE_NAME=m.MVIEW_NAME WHERE m.OWNER=:1 ORDER BY m.MVIEW_NAME`, [schema]),
-    ])
+    const tableRows = await rows(
+      session, `SELECT t.TABLE_NAME AS NAME, c.COMMENTS FROM ALL_TABLES t LEFT JOIN ALL_TAB_COMMENTS c ON c.OWNER=t.OWNER AND c.TABLE_NAME=t.TABLE_NAME WHERE t.OWNER=:1 ORDER BY t.TABLE_NAME`, [schema])
+    const viewRows = await rows(
+      session, `SELECT v.VIEW_NAME AS NAME, c.COMMENTS FROM ALL_VIEWS v LEFT JOIN ALL_TAB_COMMENTS c ON c.OWNER=v.OWNER AND c.TABLE_NAME=v.VIEW_NAME WHERE v.OWNER=:1 ORDER BY v.VIEW_NAME`, [schema])
+    const matviewRows = await rows(
+      session, `SELECT m.MVIEW_NAME AS NAME, c.COMMENTS FROM ALL_MVIEWS m LEFT JOIN ALL_TAB_COMMENTS c ON c.OWNER=m.OWNER AND c.TABLE_NAME=m.MVIEW_NAME WHERE m.OWNER=:1 ORDER BY m.MVIEW_NAME`, [schema])
     const map = (items: Row[]) => items.map(row => ({
       name: text(row, 'NAME'),
       ...(row.COMMENTS !== null && row.COMMENTS !== undefined ? { comment: String(row.COMMENTS) } : {}),
