@@ -1,0 +1,204 @@
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { test } from 'node:test'
+import type { TestContext } from 'node:test'
+import { checkOutputs } from '../../../build.mjs'
+
+const pluginRoot = fileURLToPath(new URL('../../../', import.meta.url))
+
+function temporaryDirectory(t: TestContext): string {
+  const directory = mkdtempSync(join(tmpdir(), 'dbx-build-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  return directory
+}
+
+function copyProject(t: TestContext): string {
+  const root = temporaryDirectory(t)
+  for (const path of ['src', 'build.mjs', 'tsconfig.json', '.orca']) {
+    cpSync(join(pluginRoot, path), join(root, path), { recursive: true })
+  }
+  symlinkSync(join(pluginRoot, 'node_modules'), join(root, 'node_modules'), 'dir')
+  return root
+}
+
+function runBuild(root: string, ...args: string[]): void {
+  execFileSync(process.execPath, ['build.mjs', ...args], { cwd: root, encoding: 'utf8', timeout: 60_000 })
+}
+
+test('worker registers app.ping and responds without installed dependencies', (t) => {
+  const root = copyProject(t)
+  runBuild(root)
+  const standalone = temporaryDirectory(t)
+  cpSync(join(root, 'dist'), join(standalone, 'dist'), { recursive: true })
+  assert.equal(existsSync(join(standalone, 'node_modules')), false)
+
+  const answer = execFileSync(process.execPath, ['--input-type=module', '-e', `
+    import activate from './dist/worker.mjs'
+    const handlers = new Map()
+    await activate({ panels: { handle(name, fn) { handlers.set(name, fn) } } })
+    const handler = handlers.get('app.ping')
+    if (!handler) throw new Error('app.ping is not registered')
+    console.log(JSON.stringify(await handler()))
+  `], {
+    cwd: standalone,
+    encoding: 'utf8',
+    env: { ...process.env, NODE_PATH: '' },
+    timeout: 10_000
+  })
+  assert.deepEqual(JSON.parse(answer), { ok: true, version: '0.1.0' })
+})
+
+test('worker options emit an independently loadable dynamic-import chunk', (t) => {
+  const root = temporaryDirectory(t)
+  writeFileSync(join(root, 'entry.ts'), "export async function load() { return (await import('./lazy.ts')).value }")
+  writeFileSync(join(root, 'lazy.ts'), "export const value = 'lazy chunk'")
+  // Orca's test loader only resolves bare npm imports in the standalone build process.
+  execFileSync(process.execPath, ['--input-type=module', '-e', `
+    import { build } from 'esbuild'
+    import { workerOptions } from './build.mjs'
+    await build({ ...workerOptions(${JSON.stringify(root)}), entryPoints: ['entry.ts'] })
+  `], { cwd: pluginRoot, encoding: 'utf8', timeout: 60_000 })
+
+  const chunks = readdirSync(join(root, 'dist/chunks'))
+  assert.equal(chunks.length, 1)
+  assert.match(chunks[0]!, /^lazy-[A-Z0-9]+\.mjs$/)
+  const banner = "import { createRequire as __cr } from 'node:module'; import { fileURLToPath as __fu } from 'node:url'; import { dirname as __dn } from 'node:path'; const require = __cr(import.meta.url); const __filename = __fu(import.meta.url); const __dirname = __dn(__filename);"
+  for (const file of ['worker.mjs', `chunks/${chunks[0]}`]) {
+    assert.ok(readFileSync(join(root, 'dist', file), 'utf8').startsWith(banner))
+  }
+  const answer = execFileSync(process.execPath, ['--input-type=module', '-e',
+    "import { load } from './dist/worker.mjs'; console.log(await load())"
+  ], { cwd: root, encoding: 'utf8', timeout: 10_000 })
+  assert.equal(answer.trim(), 'lazy chunk')
+})
+
+test('editor index references a hashed asset, inlines styles and removes stale assets', (t) => {
+  const root = copyProject(t)
+  const css = 'body { color: red; }'
+  writeFileSync(join(root, 'src/editor/styles.css'), css)
+  mkdirSync(join(root, 'editor/assets'), { recursive: true })
+  writeFileSync(join(root, 'editor/assets/stale.js'), 'old bundle')
+  runBuild(root)
+
+  const html = readFileSync(join(root, 'editor/index.html'), 'utf8')
+  assert.match(html, /^<!doctype html>/)
+  assert.ok(html.includes('<style>' + css + '</style>'))
+  assert.ok(html.includes('<div id="root"></div>'))
+  assert.doesNotMatch(html, /\beval\s*\(/)
+  const script = /<script type="module" src="(assets\/editor-[A-Z0-9]+\.js)"><\/script>/.exec(html)
+  assert.ok(script, 'index should reference a hashed module')
+  assert.ok(existsSync(join(root, 'editor', script[1]!)))
+  assert.equal(existsSync(join(root, 'editor/assets/stale.js')), false)
+})
+
+test('dev build loads the mock before the editor and production removes dev output', (t) => {
+  const root = copyProject(t)
+  mkdirSync(join(root, 'src/editor/dev'), { recursive: true })
+  const mock = join(root, 'src/editor/dev/mock-orca.ts')
+  writeFileSync(mock, "globalThis.document.title = 'Dev mock'")
+  runBuild(root, '--dev')
+
+  const html = readFileSync(join(root, 'editor/dev.html'), 'utf8')
+  const scripts = Array.from(html.matchAll(/<script type="module" src="([^"]+)"><\/script>/g), (m) => m[1]!)
+  assert.equal(scripts.length, 2)
+  assert.match(scripts[0]!, /^dev-assets\/mock-orca-[A-Z0-9]+\.js$/)
+  assert.match(scripts[1]!, /^assets\/editor-[A-Z0-9]+\.js$/)
+  for (const script of scripts) assert.ok(existsSync(join(root, 'editor', script)))
+
+  runBuild(root)
+  assert.equal(existsSync(join(root, 'editor/dev.html')), false)
+  assert.equal(existsSync(join(root, 'editor/dev-assets')), false)
+
+  rmSync(mock)
+  runBuild(root, '--dev')
+  assert.equal(existsSync(join(root, 'editor/dev.html')), false)
+  assert.equal(existsSync(join(root, 'editor/dev-assets')), false)
+})
+
+test('build rejects string-code calls in editor bundles', (t) => {
+  const root = copyProject(t)
+  for (const expression of ["eval('1')", "new Function('return 1')()", "Function('return 1')()"]) {
+    writeFileSync(join(root, 'src/editor/main.tsx'), `document.title = String(${expression})`)
+    const result = spawnSync(process.execPath, ['build.mjs'], { cwd: root, encoding: 'utf8', timeout: 60_000 })
+    assert.equal(result.status, 1, expression)
+    assert.match(result.stderr, /Forbidden string-code call in editor output/)
+  }
+})
+
+test('build rejects editor output at or above 10 MiB', (t) => {
+  const root = copyProject(t)
+  writeFileSync(join(root, 'src/editor/styles.css'), ' '.repeat(10 * 1024 * 1024))
+  const result = spawnSync(process.execPath, ['build.mjs'], { cwd: root, encoding: 'utf8', timeout: 60_000 })
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /Editor output must be smaller than 10 MiB/)
+})
+
+test('output checks reject native binaries in either bundle directory', (t) => {
+  const root = temporaryDirectory(t)
+  const directories = ['dist/chunks', 'editor/assets']
+  for (const directory of directories) mkdirSync(join(root, directory), { recursive: true })
+  for (const directory of directories) {
+    const path = join(root, directory)
+    const binary = join(path, 'module.node')
+    writeFileSync(binary, Buffer.from([0]))
+    assert.throws(() => checkOutputs(root), /Native binary is not allowed/)
+    rmSync(binary)
+  }
+})
+
+test('notices include bundled scoped and transitive packages with license text or field', (t) => {
+  const root = copyProject(t)
+  const alpha = join(root, 'src/worker/node_modules/@fixture/alpha')
+  const zeta = join(alpha, 'node_modules/zeta')
+  mkdirSync(zeta, { recursive: true })
+  writeFileSync(join(alpha, 'package.json'), JSON.stringify({
+    name: '@fixture/alpha', version: '1.2.3', type: 'module', main: 'index.js'
+  }))
+  writeFileSync(join(alpha, 'index.js'), "import 'zeta'; console.log('alpha')")
+  writeFileSync(join(alpha, 'LICENCE.md'), 'Fixture alpha license\n')
+  writeFileSync(join(zeta, 'package.json'), JSON.stringify({
+    name: 'zeta', version: '2.0.0', type: 'module', main: 'index.js', license: 'MIT'
+  }))
+  writeFileSync(join(zeta, 'index.js'), "console.log('zeta')")
+  const worker = join(root, 'src/worker/index.ts')
+  writeFileSync(worker, readFileSync(worker, 'utf8') + "\nimport '@fixture/alpha'\n")
+  runBuild(root)
+
+  const notices = readFileSync(join(root, 'THIRD_PARTY_NOTICES.txt'), 'utf8')
+  assert.match(notices, /@fixture\/alpha@1\.2\.3/)
+  assert.match(notices, /Fixture alpha license/)
+  assert.match(notices, /zeta@2\.0\.0[\s\S]*MIT/)
+  assert.ok(notices.indexOf('@fixture/alpha@1.2.3') < notices.indexOf('zeta@2.0.0'))
+})
+
+function snapshot(root: string): Record<string, Buffer> {
+  const files: Record<string, Buffer> = {}
+  function collect(path: string): void {
+    for (const entry of readdirSync(join(root, path), { withFileTypes: true })) {
+      const child = join(path, entry.name)
+      if (entry.isDirectory()) collect(child)
+      else files[child] = readFileSync(join(root, child))
+    }
+  }
+  collect('dist')
+  collect('editor')
+  files['THIRD_PARTY_NOTICES.txt'] = readFileSync(join(root, 'THIRD_PARTY_NOTICES.txt'))
+  return files
+}
+
+test('rebuilding produces byte-identical artifacts and removes stale worker files', (t) => {
+  const root = copyProject(t)
+  runBuild(root)
+  const first = snapshot(root)
+  writeFileSync(join(root, 'dist/stale.mjs'), 'old chunk')
+  runBuild(root)
+  assert.deepEqual(snapshot(root), first)
+
+  const otherRoot = copyProject(t)
+  runBuild(otherRoot)
+  assert.deepEqual(snapshot(otherRoot), first)
+})
