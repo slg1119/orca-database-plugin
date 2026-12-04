@@ -1082,8 +1082,8 @@ function parseOrcadb(text) {
     for (const key of ["id", "name", "host"]) {
       if (typeof connection[key] !== "string") return fail(`${path}.${key} must be a string`);
     }
-    if (connection.driver !== "postgres" && connection.driver !== "mysql" && connection.driver !== "oracle") {
-      return fail(`${path}.driver must be postgres, mysql or oracle`);
+    if (connection.driver !== "postgres" && connection.driver !== "mysql" && connection.driver !== "oracle" && connection.driver !== "sqlserver" && connection.driver !== "clickhouse") {
+      return fail(`${path}.driver must be postgres, mysql, oracle, sqlserver or clickhouse`);
     }
     if (!Number.isInteger(connection.port)) return fail(`${path}.port must be an integer`);
   }
@@ -1348,12 +1348,19 @@ function newConsole(connId) {
 }
 
 // src/shared/model.ts
-var DEFAULT_PORTS = { postgres: 5432, mysql: 3306, oracle: 1521 };
+var DEFAULT_PORTS = { postgres: 5432, mysql: 3306, oracle: 1521, sqlserver: 1433, clickhouse: 8123 };
 
 // src/editor/connection/form-model.ts
 function changeDriver(conn, driver) {
   const port = conn.port === DEFAULT_PORTS[conn.driver] ? DEFAULT_PORTS[driver] : conn.port;
-  return { ...conn, driver, port };
+  const defaultDatabase = {
+    postgres: "postgres",
+    sqlserver: "master",
+    clickhouse: "default"
+  };
+  const currentDefault = defaultDatabase[conn.driver];
+  const database = currentDefault !== void 0 && conn.database === currentDefault ? defaultDatabase[driver] : conn.database;
+  return { ...conn, driver, port, ...database !== void 0 ? { database } : { database: void 0 } };
 }
 function validateConnection(conn) {
   const errors = {};
@@ -1401,7 +1408,9 @@ function SchemaFilter(props) {
 var drivers = [
   { id: "postgres", label: "PostgreSQL" },
   { id: "mysql", label: "MySQL" },
-  { id: "oracle", label: "Oracle" }
+  { id: "oracle", label: "Oracle" },
+  { id: "sqlserver", label: "SQL Server" },
+  { id: "clickhouse", label: "ClickHouse" }
 ];
 var colors = ["red", "orange", "yellow", "green", "blue", "purple"];
 function ConnectionForm(props) {
@@ -1878,7 +1887,7 @@ function toggleInspector(state, tabId) {
   if (!tabId) return { ...state };
   return { ...state, [tabId]: !isInspectorOpen(state, tabId) };
 }
-var driverLabels = { postgres: "PostgreSQL", mysql: "MySQL", oracle: "Oracle" };
+var driverLabels = { postgres: "PostgreSQL", mysql: "MySQL", oracle: "Oracle", sqlserver: "SQL Server", clickhouse: "ClickHouse" };
 function statusBarContent(input) {
   const connection = input.connectionName ? [input.connectionName, input.driver ? driverLabels[input.driver] : null, input.serverVersion].filter(Boolean).join(" \xB7 ") : null;
   const resultParts = [];
@@ -1941,7 +1950,7 @@ function treeIndentPx(level) {
   return 6 + (level - 1) * 14;
 }
 function supportsMaterializedViews(driver) {
-  return driver === "postgres" || driver === "oracle";
+  return driver === "postgres" || driver === "oracle" || driver === "clickhouse";
 }
 function buildTree(connections) {
   return connections.map(({ id, conn }) => ({
@@ -2452,6 +2461,7 @@ var qPrefix = /n?q'/iy;
 function scanToken(sql2, start, dialect2, delimiter) {
   const char = sql2[start];
   const mysql = dialect2 === "mysql";
+  const clickhouse = dialect2 === "clickhouse";
   const pg = dialect2 === "postgres";
   if (isSpace(char)) {
     let end = start + 1;
@@ -2464,8 +2474,8 @@ function scanToken(sql2, start, dialect2, delimiter) {
   if (char === "/" && sql2[start + 1] === "*") {
     return { kind: "comment", end: blockCommentEnd(sql2, start, pg) };
   }
-  if (char === "'" || char === '"' || mysql && char === "`") {
-    return { kind: "quoted", end: quotedEnd(sql2, start, mysql && char !== "`") };
+  if (char === "'" || char === '"' || mysql && char.charCodeAt(0) === 96) {
+    return { kind: "quoted", end: quotedEnd(sql2, start, (mysql || clickhouse) && char.charCodeAt(0) !== 96) };
   }
   if (pg && (char === "e" || char === "E") && sql2[start + 1] === "'") {
     return { kind: "quoted", end: quotedEnd(sql2, start + 1, true) };
@@ -2489,6 +2499,19 @@ function scanToken(sql2, start, dialect2, delimiter) {
       return { kind: "quoted", end: end < 0 ? sql2.length : end + closing.length };
     }
   }
+  if (dialect2 === "sqlserver" && char === "[") {
+    let end = start + 1;
+    while (end < sql2.length) {
+      if (sql2[end] === "]") {
+        if (sql2[end + 1] === "]") end += 2;
+        else return { kind: "quoted", end: end + 1 };
+      } else end++;
+    }
+    return { kind: "quoted", end: sql2.length };
+  }
+  if (dialect2 === "clickhouse" && char.charCodeAt(0) === 96) {
+    return { kind: "quoted", end: quotedEnd(sql2, start, false) };
+  }
   if (isWordChar(char)) {
     let end = start + 1;
     while (end < sql2.length && isWordChar(sql2[end]) && (delimiter === void 0 || !sql2.startsWith(delimiter, end))) end++;
@@ -2500,6 +2523,7 @@ function scanToken(sql2, start, dialect2, delimiter) {
 // src/shared/sql/split.ts
 var delimiterLine = /DELIMITER[^\S\r\n]+(\S+)[^\S\r\n]*(?=\r|\n|$)/iy;
 var slashLine = /\/[^\S\r\n]*(?=\r|\n|$)/y;
+var goLine = /GO[ \t]*(?=\r|\n|$)/iy;
 function atLineStart(sql2, offset) {
   for (let i5 = offset - 1; i5 >= 0; i5--) {
     if (sql2[i5] === "\r" || sql2[i5] === "\n") break;
@@ -2520,6 +2544,7 @@ function splitStatements(sql2, dialect2) {
   const statements = [];
   const oracle = dialect2 === "oracle";
   const mysql = dialect2 === "mysql";
+  const sqlserver = dialect2 === "sqlserver";
   let delimiter = ";";
   let start = -1;
   let hasContent2 = false;
@@ -2555,6 +2580,14 @@ function splitStatements(sql2, dialect2) {
       if (slashLine.test(sql2)) {
         emit(i5);
         i5 = slashLine.lastIndex;
+        continue;
+      }
+    }
+    if (sqlserver && (char === "G" || char === "g") && atLineStart(sql2, i5)) {
+      goLine.lastIndex = i5;
+      if (goLine.test(sql2)) {
+        emit(i5);
+        i5 = goLine.lastIndex;
         continue;
       }
     }
@@ -2662,7 +2695,7 @@ function classifyTokens(tokens2, dialect2) {
   }
   if (first === "SELECT") {
     if (containsPair(tokens2, "FOR", "UPDATE")) return "write";
-    if (dialect2 === "postgres" && topLevel(tokens2).includes("INTO")) return "write";
+    if ((dialect2 === "postgres" || dialect2 === "sqlserver" || dialect2 === "clickhouse") && topLevel(tokens2).includes("INTO")) return "write";
   }
   if (reads.has(first)) return "read";
   if (sessions.has(first) || startsWith(tokens2, "ALTER", "SESSION")) return "session";
@@ -24598,7 +24631,7 @@ function SqlEditor(props) {
   return null;
 }
 function languageExtension(dialect2, schema, completion) {
-  const cmDialect = dialect2 === "mysql" ? MySQL : dialect2 === "oracle" ? PLSQL : PostgreSQL;
+  const cmDialect = dialect2 === "mysql" ? MySQL : dialect2 === "oracle" ? PLSQL : dialect2 === "sqlserver" ? MSSQL : dialect2 === "clickhouse" ? clickHouseDialect : PostgreSQL;
   return sql({
     dialect: cmDialect,
     schema: completion,
@@ -24606,6 +24639,11 @@ function languageExtension(dialect2, schema, completion) {
     upperCaseKeywords: true
   });
 }
+var clickHouseDialect = SQLDialect.define({
+  keywords: "SELECT FROM WHERE GROUP BY HAVING ORDER LIMIT OFFSET WITH AS DISTINCT ALL ANY AND OR NOT IN IS NULL TRUE FALSE JOIN INNER LEFT RIGHT FULL OUTER CROSS ON USING UNION EXCEPT INTERSECT INSERT INTO VALUES UPDATE DELETE CREATE ALTER DROP TABLE VIEW DATABASE SCHEMA MATERIALIZED ENGINE SETTINGS FORMAT ARRAY JOIN ASOF FINAL PREWHERE SAMPLE TTL CODEC ALIAS EPHEMERAL PROJECTION PARTITION PRIMARY KEY POPULATE DICTIONARY LIVE WINDOW REPLACE REFRESH FUNCTION LIFETIME SOURCE LAYOUT RANGE MIN MAX CASE WHEN THEN ELSE END CAST EXISTS BETWEEN LIKE ILIKE GLOBAL LOCAL ANY EVERY TOP SETTINGS UNION ALL",
+  types: "Int8 Int16 Int32 Int64 Int128 Int256 UInt8 UInt16 UInt32 UInt64 UInt128 UInt256 Float32 Float64 Decimal Date Date32 DateTime DateTime64 String FixedString UUID IPv4 IPv6 Enum8 Enum16 Array Map Tuple Nullable LowCardinality JSON Variant Dynamic Object",
+  identifierQuotes: '`"'
+});
 var sqlHighlightStyle = HighlightStyle.define([
   { tag: tags.keyword, color: "var(--dbx-syntax-keyword)" },
   { tag: [tags.number, tags.bool, tags.null], color: "var(--dbx-syntax-number)" },
@@ -25774,6 +25812,17 @@ var integerTypes = /* @__PURE__ */ new Set([
   "int2",
   "int4",
   "int8",
+  "int16",
+  "int32",
+  "int64",
+  "int128",
+  "int256",
+  "uint8",
+  "uint16",
+  "uint32",
+  "uint64",
+  "uint128",
+  "uint256",
   "tinyint",
   "smallint",
   "mediumint",
@@ -25784,19 +25833,28 @@ var integerTypes = /* @__PURE__ */ new Set([
 var numericTypes = /* @__PURE__ */ new Set([
   ...integerTypes,
   "decimal",
+  "decimal32",
+  "decimal64",
+  "decimal128",
+  "decimal256",
   "numeric",
   "number",
   "money",
+  "smallmoney",
   "real",
   "float",
   "float4",
   "float8",
+  "float32",
+  "float64",
   "double",
   "binary_float",
   "binary_double"
 ]);
 function baseType(type) {
-  return /^\s*([a-z][a-z0-9_]*)/i.exec(type)?.[1]?.toLowerCase() ?? "";
+  let value2 = type.trim();
+  while (/^(?:Nullable|LowCardinality)\(/i.test(value2)) value2 = value2.slice(value2.indexOf("(") + 1, -1).trim();
+  return /^([a-z][a-z0-9_]*)/i.exec(value2)?.[1]?.toLowerCase() ?? "";
 }
 function isNumericColumnType(type) {
   return numericTypes.has(baseType(type));
@@ -25804,11 +25862,12 @@ function isNumericColumnType(type) {
 function declaredScale(type) {
   const base2 = baseType(type);
   if (integerTypes.has(base2)) return 0;
-  if (base2 === "money") return 2;
-  if (!["decimal", "numeric", "number"].includes(base2)) return void 0;
-  const precision = /\(\s*\d+\s*(?:,\s*(\d+)\s*)?\)/.exec(type);
-  if (!precision) return void 0;
-  return Math.min(1e3, Math.max(0, Number(precision[1] ?? 0)));
+  if (base2 === "money" || base2 === "smallmoney") return 4;
+  if (!["decimal", "decimal32", "decimal64", "decimal128", "decimal256", "numeric", "number"].includes(base2)) return void 0;
+  const parameters = /\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\)/.exec(type);
+  const scale = parameters?.[2] ?? (base2.startsWith("decimal") ? parameters?.[1] : void 0);
+  if (!parameters) return void 0;
+  return Math.min(1e3, Math.max(0, Number(scale ?? 0)));
 }
 function parseDecimal2(value2) {
   const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(value2.trim());
@@ -26656,7 +26715,7 @@ function connectionClass(conn) {
 }
 function driverLabel(conn) {
   if (!conn) return "No connection";
-  return conn.driver === "postgres" ? "PostgreSQL" : conn.driver === "mysql" ? "MySQL" : "Oracle";
+  return conn.driver === "postgres" ? "PostgreSQL" : conn.driver === "mysql" ? "MySQL" : conn.driver === "oracle" ? "Oracle" : conn.driver === "sqlserver" ? "SQL Server" : "ClickHouse";
 }
 function activeTab() {
   return tabs.value.find((tab) => tab.id === activeTabId.value);

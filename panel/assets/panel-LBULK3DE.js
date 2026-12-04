@@ -572,6 +572,7 @@ var qPrefix = /n?q'/iy;
 function scanToken(sql2, start, dialect2, delimiter) {
   const char = sql2[start];
   const mysql = dialect2 === "mysql";
+  const clickhouse = dialect2 === "clickhouse";
   const pg = dialect2 === "postgres";
   if (isSpace(char)) {
     let end = start + 1;
@@ -584,8 +585,8 @@ function scanToken(sql2, start, dialect2, delimiter) {
   if (char === "/" && sql2[start + 1] === "*") {
     return { kind: "comment", end: blockCommentEnd(sql2, start, pg) };
   }
-  if (char === "'" || char === '"' || mysql && char === "`") {
-    return { kind: "quoted", end: quotedEnd(sql2, start, mysql && char !== "`") };
+  if (char === "'" || char === '"' || mysql && char.charCodeAt(0) === 96) {
+    return { kind: "quoted", end: quotedEnd(sql2, start, (mysql || clickhouse) && char.charCodeAt(0) !== 96) };
   }
   if (pg && (char === "e" || char === "E") && sql2[start + 1] === "'") {
     return { kind: "quoted", end: quotedEnd(sql2, start + 1, true) };
@@ -609,6 +610,19 @@ function scanToken(sql2, start, dialect2, delimiter) {
       return { kind: "quoted", end: end < 0 ? sql2.length : end + closing.length };
     }
   }
+  if (dialect2 === "sqlserver" && char === "[") {
+    let end = start + 1;
+    while (end < sql2.length) {
+      if (sql2[end] === "]") {
+        if (sql2[end + 1] === "]") end += 2;
+        else return { kind: "quoted", end: end + 1 };
+      } else end++;
+    }
+    return { kind: "quoted", end: sql2.length };
+  }
+  if (dialect2 === "clickhouse" && char.charCodeAt(0) === 96) {
+    return { kind: "quoted", end: quotedEnd(sql2, start, false) };
+  }
   if (isWordChar(char)) {
     let end = start + 1;
     while (end < sql2.length && isWordChar(sql2[end]) && (delimiter === void 0 || !sql2.startsWith(delimiter, end))) end++;
@@ -620,6 +634,7 @@ function scanToken(sql2, start, dialect2, delimiter) {
 // src/shared/sql/split.ts
 var delimiterLine = /DELIMITER[^\S\r\n]+(\S+)[^\S\r\n]*(?=\r|\n|$)/iy;
 var slashLine = /\/[^\S\r\n]*(?=\r|\n|$)/y;
+var goLine = /GO[ \t]*(?=\r|\n|$)/iy;
 function atLineStart(sql2, offset) {
   for (let i4 = offset - 1; i4 >= 0; i4--) {
     if (sql2[i4] === "\r" || sql2[i4] === "\n") break;
@@ -640,6 +655,7 @@ function splitStatements(sql2, dialect2) {
   const statements = [];
   const oracle = dialect2 === "oracle";
   const mysql = dialect2 === "mysql";
+  const sqlserver = dialect2 === "sqlserver";
   let delimiter = ";";
   let start = -1;
   let hasContent2 = false;
@@ -675,6 +691,14 @@ function splitStatements(sql2, dialect2) {
       if (slashLine.test(sql2)) {
         emit(i4);
         i4 = slashLine.lastIndex;
+        continue;
+      }
+    }
+    if (sqlserver && (char === "G" || char === "g") && atLineStart(sql2, i4)) {
+      goLine.lastIndex = i4;
+      if (goLine.test(sql2)) {
+        emit(i4);
+        i4 = goLine.lastIndex;
         continue;
       }
     }
@@ -820,7 +844,7 @@ function classifyTokens(tokens2, dialect2) {
   }
   if (first === "SELECT") {
     if (containsPair(tokens2, "FOR", "UPDATE")) return "write";
-    if (dialect2 === "postgres" && topLevel(tokens2).includes("INTO")) return "write";
+    if ((dialect2 === "postgres" || dialect2 === "sqlserver" || dialect2 === "clickhouse") && topLevel(tokens2).includes("INTO")) return "write";
   }
   if (reads.has(first)) return "read";
   if (sessions.has(first) || startsWith(tokens2, "ALTER", "SESSION")) return "session";
@@ -1260,6 +1284,17 @@ var integerTypes = /* @__PURE__ */ new Set([
   "int2",
   "int4",
   "int8",
+  "int16",
+  "int32",
+  "int64",
+  "int128",
+  "int256",
+  "uint8",
+  "uint16",
+  "uint32",
+  "uint64",
+  "uint128",
+  "uint256",
   "tinyint",
   "smallint",
   "mediumint",
@@ -1270,19 +1305,28 @@ var integerTypes = /* @__PURE__ */ new Set([
 var numericTypes = /* @__PURE__ */ new Set([
   ...integerTypes,
   "decimal",
+  "decimal32",
+  "decimal64",
+  "decimal128",
+  "decimal256",
   "numeric",
   "number",
   "money",
+  "smallmoney",
   "real",
   "float",
   "float4",
   "float8",
+  "float32",
+  "float64",
   "double",
   "binary_float",
   "binary_double"
 ]);
 function baseType(type) {
-  return /^\s*([a-z][a-z0-9_]*)/i.exec(type)?.[1]?.toLowerCase() ?? "";
+  let value = type.trim();
+  while (/^(?:Nullable|LowCardinality)\(/i.test(value)) value = value.slice(value.indexOf("(") + 1, -1).trim();
+  return /^([a-z][a-z0-9_]*)/i.exec(value)?.[1]?.toLowerCase() ?? "";
 }
 function isNumericColumnType(type) {
   return numericTypes.has(baseType(type));
@@ -1290,11 +1334,12 @@ function isNumericColumnType(type) {
 function declaredScale(type) {
   const base2 = baseType(type);
   if (integerTypes.has(base2)) return 0;
-  if (base2 === "money") return 2;
-  if (!["decimal", "numeric", "number"].includes(base2)) return void 0;
-  const precision = /\(\s*\d+\s*(?:,\s*(\d+)\s*)?\)/.exec(type);
-  if (!precision) return void 0;
-  return Math.min(1e3, Math.max(0, Number(precision[1] ?? 0)));
+  if (base2 === "money" || base2 === "smallmoney") return 4;
+  if (!["decimal", "decimal32", "decimal64", "decimal128", "decimal256", "numeric", "number"].includes(base2)) return void 0;
+  const parameters = /\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\)/.exec(type);
+  const scale = parameters?.[2] ?? (base2.startsWith("decimal") ? parameters?.[1] : void 0);
+  if (!parameters) return void 0;
+  return Math.min(1e3, Math.max(0, Number(scale ?? 0)));
 }
 function parseDecimal2(value) {
   const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(value.trim());
@@ -23631,7 +23676,7 @@ function SqlEditor(props) {
   return null;
 }
 function languageExtension(dialect2, schema, completion) {
-  const cmDialect = dialect2 === "mysql" ? MySQL : dialect2 === "oracle" ? PLSQL : PostgreSQL;
+  const cmDialect = dialect2 === "mysql" ? MySQL : dialect2 === "oracle" ? PLSQL : dialect2 === "sqlserver" ? MSSQL : dialect2 === "clickhouse" ? clickHouseDialect : PostgreSQL;
   return sql({
     dialect: cmDialect,
     schema: completion,
@@ -23639,6 +23684,11 @@ function languageExtension(dialect2, schema, completion) {
     upperCaseKeywords: true
   });
 }
+var clickHouseDialect = SQLDialect.define({
+  keywords: "SELECT FROM WHERE GROUP BY HAVING ORDER LIMIT OFFSET WITH AS DISTINCT ALL ANY AND OR NOT IN IS NULL TRUE FALSE JOIN INNER LEFT RIGHT FULL OUTER CROSS ON USING UNION EXCEPT INTERSECT INSERT INTO VALUES UPDATE DELETE CREATE ALTER DROP TABLE VIEW DATABASE SCHEMA MATERIALIZED ENGINE SETTINGS FORMAT ARRAY JOIN ASOF FINAL PREWHERE SAMPLE TTL CODEC ALIAS EPHEMERAL PROJECTION PARTITION PRIMARY KEY POPULATE DICTIONARY LIVE WINDOW REPLACE REFRESH FUNCTION LIFETIME SOURCE LAYOUT RANGE MIN MAX CASE WHEN THEN ELSE END CAST EXISTS BETWEEN LIKE ILIKE GLOBAL LOCAL ANY EVERY TOP SETTINGS UNION ALL",
+  types: "Int8 Int16 Int32 Int64 Int128 Int256 UInt8 UInt16 UInt32 UInt64 UInt128 UInt256 Float32 Float64 Decimal Date Date32 DateTime DateTime64 String FixedString UUID IPv4 IPv6 Enum8 Enum16 Array Map Tuple Nullable LowCardinality JSON Variant Dynamic Object",
+  identifierQuotes: '`"'
+});
 var sqlHighlightStyle = HighlightStyle.define([
   { tag: tags.keyword, color: "var(--dbx-syntax-keyword)" },
   { tag: [tags.number, tags.bool, tags.null], color: "var(--dbx-syntax-number)" },
@@ -24013,7 +24063,7 @@ function selectionStorageKey(workspaceName, connections) {
   return `panel:selected:${workspaceName}:${(hash >>> 0).toString(16).padStart(8, "0")}`;
 }
 function driverName(driver) {
-  return driver === "postgres" ? "PostgreSQL" : driver === "mysql" ? "MySQL" : "Oracle";
+  return driver === "postgres" ? "PostgreSQL" : driver === "mysql" ? "MySQL" : driver === "oracle" ? "Oracle" : driver === "sqlserver" ? "SQL Server" : "ClickHouse";
 }
 function PanelApp() {
   const [workspace, setWorkspace] = d2(null);
