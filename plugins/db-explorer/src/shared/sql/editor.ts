@@ -28,6 +28,7 @@ export function statementsAt(
 }
 
 export function quoteIdent(name: string, dialect: Dialect): string {
-  const quote = dialect === 'mysql' ? '`' : '"'
+  if (dialect === 'sqlserver') return '[' + name.replaceAll(']', ']]') + ']'
+  const quote = dialect === 'mysql' || dialect === 'clickhouse' ? String.fromCharCode(96) : '"'
   return quote + name.replaceAll(quote, quote + quote) + quote
 }

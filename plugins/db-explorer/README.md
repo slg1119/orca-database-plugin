@@ -5,7 +5,7 @@
 <h1 align="center">DB Explorer</h1>
 
 <p align="center">
-  <strong>PostgreSQL · MySQL · Oracle, inside Orca.</strong><br>
+  <strong>PostgreSQL · MySQL · Oracle · SQL Server · ClickHouse, inside Orca.</strong><br>
   Schema tree, SQL consoles, result grids and a row inspector in one Orca tab.
 </p>
 
@@ -125,8 +125,16 @@ Remote and WSL workspaces switch to the workspace that holds the file instead.
 - Oracle Thin returns console temporal values with millisecond precision. Values with a time
   zone are normalized to UTC; table tabs read temporal values as text at full precision.
 - Oracle Thin cancellation can wait for `DBMS_SESSION.SLEEP` to finish.
-- MySQL does not report a syntax-error position, so the editor cannot mark the failing
-  character.
+- MySQL and SQL Server do not report a syntax-error character position, so the editor cannot
+  mark the failing character. SQL Server schema selection tracks the selected schema in the
+  editor; unqualified SQL still follows the user's database default schema.
+- SQL Server uses the stricter hostname check for both `verify-ca` and `verify-full`; Tedious
+  does not expose a chain-only TLS mode. SQL Server views return their server definition; table
+  DDL omits computed-column expressions, identity seed/increment, filtered/include index details,
+  and foreign-key cascade actions.
+- ClickHouse reports its sorting key as an index detail and includes engine and sorting key in
+  `SHOW CREATE TABLE`. It does not expose foreign keys. Row counts from `system.tables` are
+  estimates and may be missing or stale.
 
 ## Development
 
@@ -147,8 +155,8 @@ orca plugin dev load .
 | `npm run it:up` then `DB_IT=1 npm run test:it` | Integration tests against real databases |
 | `npm run it:down` | Stops the test databases |
 
-The integration tests use PostgreSQL on port 55432, MySQL on 53306, Oracle on 51521 and SSH
-on 52222.
+The integration tests use PostgreSQL on port 55432, MySQL on 53306, Oracle on 51521, SQL Server
+on 51433, ClickHouse on 58123 and SSH on 52222.
 
 ## License
 

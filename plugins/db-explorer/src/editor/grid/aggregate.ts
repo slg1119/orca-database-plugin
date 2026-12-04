@@ -1,17 +1,22 @@
 import type { SelectionAggregate } from './gridLogic.ts'
 
 const integerTypes = new Set([
-  'int2', 'int4', 'int8', 'tinyint', 'smallint', 'mediumint', 'int', 'integer', 'bigint',
+  'int2', 'int4', 'int8', 'int16', 'int32', 'int64', 'int128', 'int256',
+  'uint8', 'uint16', 'uint32', 'uint64', 'uint128', 'uint256',
+  'tinyint', 'smallint', 'mediumint', 'int', 'integer', 'bigint',
 ])
 
 const numericTypes = new Set([
   ...integerTypes,
-  'decimal', 'numeric', 'number', 'money', 'real', 'float', 'float4', 'float8', 'double',
+  'decimal', 'decimal32', 'decimal64', 'decimal128', 'decimal256', 'numeric', 'number',
+  'money', 'smallmoney', 'real', 'float', 'float4', 'float8', 'float32', 'float64', 'double',
   'binary_float', 'binary_double',
 ])
 
 function baseType(type: string): string {
-  return /^\s*([a-z][a-z0-9_]*)/i.exec(type)?.[1]?.toLowerCase() ?? ''
+  let value = type.trim()
+  while (/^(?:Nullable|LowCardinality)\(/i.test(value)) value = value.slice(value.indexOf('(') + 1, -1).trim()
+  return /^([a-z][a-z0-9_]*)/i.exec(value)?.[1]?.toLowerCase() ?? ''
 }
 
 export function isNumericColumnType(type: string): boolean {
@@ -21,11 +26,12 @@ export function isNumericColumnType(type: string): boolean {
 function declaredScale(type: string): number | undefined {
   const base = baseType(type)
   if (integerTypes.has(base)) return 0
-  if (base === 'money') return 2
-  if (!['decimal', 'numeric', 'number'].includes(base)) return undefined
-  const precision = /\(\s*\d+\s*(?:,\s*(\d+)\s*)?\)/.exec(type)
-  if (!precision) return undefined
-  return Math.min(1000, Math.max(0, Number(precision[1] ?? 0)))
+  if (base === 'money' || base === 'smallmoney') return 4
+  if (!['decimal', 'decimal32', 'decimal64', 'decimal128', 'decimal256', 'numeric', 'number'].includes(base)) return undefined
+  const parameters = /\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\)/.exec(type)
+  const scale = parameters?.[2] ?? (base.startsWith('decimal') ? parameters?.[1] : undefined)
+  if (!parameters) return undefined
+  return Math.min(1000, Math.max(0, Number(scale ?? 0)))
 }
 
 type DecimalParts = { integer: bigint; scale: number }

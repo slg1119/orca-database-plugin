@@ -7,6 +7,8 @@ export type Statement = { text: string; start: number; end: number }
 const delimiterLine = /DELIMITER[^\S\r\n]+(\S+)[^\S\r\n]*(?=\r|\n|$)/iy
 const slashLine = /\/[^\S\r\n]*(?=\r|\n|$)/y
 
+const goLine = /GO[ \t]*(?=\r|\n|$)/iy
+
 function atLineStart(sql: string, offset: number): boolean {
   for (let i = offset - 1; i >= 0; i--) {
     if (sql[i] === '\r' || sql[i] === '\n') break
@@ -31,6 +33,7 @@ export function splitStatements(sql: string, dialect: Dialect): Statement[] {
   const statements: Statement[] = []
   const oracle = dialect === 'oracle'
   const mysql = dialect === 'mysql'
+  const sqlserver = dialect === 'sqlserver'
   let delimiter = ';'
   let start = -1
   let hasContent = false
@@ -71,6 +74,15 @@ export function splitStatements(sql: string, dialect: Dialect): Statement[] {
       if (slashLine.test(sql)) {
         emit(i)
         i = slashLine.lastIndex
+        continue
+      }
+    }
+
+    if (sqlserver && (char === 'G' || char === 'g') && atLineStart(sql, i)) {
+      goLine.lastIndex = i
+      if (goLine.test(sql)) {
+        emit(i)
+        i = goLine.lastIndex
         continue
       }
     }

@@ -133,7 +133,7 @@ function classifyTokens(tokens: string[], dialect: Dialect): StatementKind {
   }
   if (first === 'SELECT') {
     if (containsPair(tokens, 'FOR', 'UPDATE')) return 'write'
-    if (dialect === 'postgres' && topLevel(tokens).includes('INTO')) return 'write'
+    if ((dialect === 'postgres' || dialect === 'sqlserver' || dialect === 'clickhouse') && topLevel(tokens).includes('INTO')) return 'write'
   }
   if (reads.has(first)) return 'read'
   if (sessions.has(first) || startsWith(tokens, 'ALTER', 'SESSION')) return 'session'

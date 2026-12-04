@@ -1,4 +1,4 @@
-export type Dialect = 'postgres' | 'mysql' | 'oracle'
+export type Dialect = 'postgres' | 'mysql' | 'oracle' | 'sqlserver' | 'clickhouse'
 
 type TokenKind = 'space' | 'comment' | 'word' | 'quoted' | 'symbol'
 type Token = { kind: TokenKind; end: number }
@@ -77,6 +77,7 @@ const qPrefix = /n?q'/iy
 export function scanToken(sql: string, start: number, dialect: Dialect, delimiter?: string): Token {
   const char = sql[start]!
   const mysql = dialect === 'mysql'
+  const clickhouse = dialect === 'clickhouse'
   const pg = dialect === 'postgres'
 
   if (isSpace(char)) {
@@ -95,8 +96,8 @@ export function scanToken(sql: string, start: number, dialect: Dialect, delimite
     return { kind: 'comment', end: blockCommentEnd(sql, start, pg) }
   }
 
-  if (char === "'" || char === '"' || (mysql && char === '`')) {
-    return { kind: 'quoted', end: quotedEnd(sql, start, mysql && char !== '`') }
+  if (char === "'" || char === '"' || (mysql && char.charCodeAt(0) === 96)) {
+    return { kind: 'quoted', end: quotedEnd(sql, start, (mysql || clickhouse) && char.charCodeAt(0) !== 96) }
   }
 
   if (pg && (char === 'e' || char === 'E') && sql[start + 1] === "'") {
@@ -122,6 +123,21 @@ export function scanToken(sql: string, start: number, dialect: Dialect, delimite
       const end = sql.indexOf(closing, qPrefix.lastIndex + open.length)
       return { kind: 'quoted', end: end < 0 ? sql.length : end + closing.length }
     }
+  }
+
+  if (dialect === 'sqlserver' && char === '[') {
+    let end = start + 1
+    while (end < sql.length) {
+      if (sql[end] === ']') {
+        if (sql[end + 1] === ']') end += 2
+        else return { kind: 'quoted', end: end + 1 }
+      } else end++
+    }
+    return { kind: 'quoted', end: sql.length }
+  }
+
+  if (dialect === 'clickhouse' && char.charCodeAt(0) === 96) {
+    return { kind: 'quoted', end: quotedEnd(sql, start, false) }
   }
 
   if (isWordChar(char)) {
