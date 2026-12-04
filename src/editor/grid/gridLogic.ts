@@ -43,7 +43,7 @@ export class PageCache {
 
     const source = this.source
     const offset = pageIndex * this.pageSize
-    const request = source.load(offset, this.pageSize).then(page => {
+    const request = this.loadPage(source, offset).then(page => {
       if (this.source === source) {
         this.pages.set(pageIndex, page)
         while (this.pages.size > this.maxPages) this.pages.delete(this.pages.keys().next().value!)
@@ -54,6 +54,28 @@ export class PageCache {
     })
     this.pending.set(pageIndex, request)
     return request
+  }
+
+  private async loadPage(source: GridSource, offset: number): Promise<GridPage> {
+    const rows: Cell[][] = []
+    let total: number | null = null
+    let hasMore = false
+
+    while (rows.length < this.pageSize) {
+      const requestOffset = offset + rows.length
+      const page = await source.load(requestOffset, this.pageSize - rows.length)
+      rows.push(...page.rows)
+      if (page.total !== null) total = page.total
+
+      hasMore = page.hasMore || (total !== null && offset + rows.length < total)
+      if (!page.rows.length) {
+        if (hasMore) throw new Error('Grid source returned no rows while more rows are available')
+        break
+      }
+      if (!hasMore || rows.length >= this.pageSize) break
+    }
+
+    return { rows, total, hasMore }
   }
 
   async getRow(rowIndex: number): Promise<Cell[] | undefined> {
