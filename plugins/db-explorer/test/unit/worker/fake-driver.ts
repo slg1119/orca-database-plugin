@@ -35,10 +35,16 @@ export class FakeDriver implements Driver {
   readonly introspect = {
     schemas: async () => ({ schemas: [{ name: 'public', isSystem: false }], current: 'public' }),
     objects: async () => ({ tables: [{ name: 'users' }], views: [], matviews: [] }),
-    columns: async () => ({
-      columns: this.columns.map((column, index) => ({ ...column, ordinal: index + 1 })),
-      indexes: [], foreignKeys: []
-    }),
+    columns: async () => {
+      const primaryColumns = this.columns.filter(column => column.isPrimaryKey).map(column => column.name)
+      return {
+        columns: this.columns.map((column, index) => ({ ...column, ordinal: index + 1 })),
+        indexes: primaryColumns.length
+          ? [{ name: 'users_pkey', columns: primaryColumns, unique: true, primary: true }]
+          : [],
+        foreignKeys: []
+      }
+    },
     ddl: async () => 'CREATE TABLE users (id int, label text)',
     completion: async () => this.options.completion ?? ({ public: { users: ['id', 'label'] } }),
     estimatedCount: async () => this.options.estimate ?? null

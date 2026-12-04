@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import pg from '../../src/worker/drivers/pg.ts'
 import type { ExecOutcome, ResolvedTarget, Session, TableQuery } from '../../src/worker/drivers/driver.ts'
 import type { ColumnFilter } from '../../src/shared/model.ts'
+import { toTableQuery } from '../../src/worker/handlers/table.ts'
 
 const host = process.env.PG_HOST ?? '127.0.0.1'
 const target: ResolvedTarget = {
@@ -226,6 +227,28 @@ describe('PostgreSQL real database', { skip: process.env.DB_IT !== '1' }, () => 
     assert.deepEqual(rows(await execute(page.sql, page.params)).rows.map(row => row[0]), [1])
     const count = pg.countSql(query)
     assert.deepEqual(rows(await execute(count.sql, count.params)).rows, [['2']])
+  })
+
+  test('pages primary keys in stable order across an update without a user sort', async () => {
+    const orderTable = 'page_order'
+    await execute(`CREATE TABLE ${pg.quoteIdent(schema)}.${pg.quoteIdent(orderTable)} (id integer PRIMARY KEY, note text)`)
+    try {
+      await execute(`INSERT INTO ${pg.quoteIdent(schema)}.${pg.quoteIdent(orderTable)} VALUES (30, 'thirty'), (10, 'ten'), (20, 'twenty')`)
+      await execute(`UPDATE ${pg.quoteIdent(schema)}.${pg.quoteIdent(orderTable)} SET note = 'updated' WHERE id = 10`)
+      const detail = await pg.introspect.columns(session, { schema, table: orderTable })
+      const query = toTableQuery(schema, orderTable, detail.columns, undefined, undefined, detail.indexes)
+      assert.deepEqual(query.sort, [{ column: 'id', dir: 'asc' }])
+
+      const ids: number[] = []
+      for (let offset = 0; offset < 3; offset++) {
+        const page = pg.pageSql({ ...query, offset, limit: 1 })
+        ids.push(Number(rows(await execute(page.sql, page.params, 1)).rows[0]?.[0]))
+      }
+      assert.deepEqual(ids, [10, 20, 30])
+      assert.equal(new Set(ids).size, ids.length)
+    } finally {
+      await execute(`DROP TABLE ${pg.quoteIdent(schema)}.${pg.quoteIdent(orderTable)}`)
+    }
   })
 
   test('cancels a running query in two seconds and keeps the session usable', { timeout: 5000 }, async () => {

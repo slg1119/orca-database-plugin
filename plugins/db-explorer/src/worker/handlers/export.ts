@@ -60,7 +60,7 @@ export function registerExportHandlers(context: WorkerContext): void {
           let offset = 0
           while (offset <= LIMITS.exportMaxRows) {
             const pageSize = Math.min(1000, LIMITS.exportMaxRows + 1 - offset)
-            const query = toTableQuery(schema, table, detail.columns, sort, filter)
+            const query = toTableQuery(schema, table, detail.columns, sort, filter, detail.indexes)
             const page = driver.pageSql({ ...query, offset, limit: pageSize })
             const outcome = await session.execute(page.sql, { maxRows: pageSize, params: page.params })
             if (outcome.kind !== 'rows') throw appError('driver', 'Table export query did not return rows')
