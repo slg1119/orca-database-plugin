@@ -118,7 +118,6 @@ export function TableTab(props: { conn: ConnectionConfig; schema: string; table:
 
   const toolbar = <>
     <label class="dbx-grid-where"><span>WHERE</span><input value={whereDraft} placeholder="SQL filter fragment; press Enter" onInput={event => setWhereDraft(event.currentTarget.value)} onKeyDown={applyWhere} /></label>
-    {count && <span class="dbx-table-count">{count.exact ? formatRowCount(count.count) : `≈${formatRowCount(count.count)}`}</span>}
     <button type="button" onClick={() => { setWhereError(''); setRefreshVersion(version => version + 1) }}>Refresh</button>
     <label class="dbx-grid-inline-field"><span>SQL table</span><input value={sqlTableName} aria-label="SQL INSERT table name" onInput={event => setSqlTableName(event.currentTarget.value)} /></label>
     {readyExport && <span class="dbx-export-status">{readyExport.truncated ? `Export ready · ${formatRowCount(readyExport.rows)} · truncated` : `Export ready · ${formatRowCount(readyExport.rows)}`}</span>}
