@@ -498,8 +498,9 @@ export function Grid(props: Props): JSX.Element {
                   const cell = row?.[colIndex]
                   const selected = isCellSelected(selection, rowIndex, colIndex, Math.max(rowCount, loadedEnd), source.columns.length)
                   const content = row ? displayCell(cell ?? null) : '…'
-                  return <td key={`${column.name}-${colIndex}`} class={`${cellClass(cell, numericColumn.test(column.type))}${selected ? ' is-selected' : ''}`} aria-selected={selected} title={content} onMouseDown={event => {
+                  return <td key={`${column.name}-${colIndex}`} class={`${cellClass(cell, numericColumn.test(column.type))}${selected ? ' is-selected' : ''}`} aria-selected={selected} title={content} onPointerDown={event => {
                     if (event.button !== 0) return
+                    event.preventDefault()
                     dragSelection.current = true
                     applySelection(selectCell(selection, rowIndex, colIndex, event.shiftKey))
                     scrollRef.current?.focus()
