@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -70,4 +70,23 @@ test('worker options emit an independently loadable dynamic-import chunk', async
     "import { load } from './dist/worker.mjs'; console.log(await load())"
   ], { cwd: root, encoding: 'utf8', timeout: 10_000 })
   assert.equal(answer.trim(), 'lazy chunk')
+})
+
+test('editor index references a hashed asset, inlines styles and removes stale assets', (t) => {
+  const root = copyProject(t)
+  const css = 'body { color: red; }'
+  writeFileSync(join(root, 'src/editor/styles.css'), css)
+  mkdirSync(join(root, 'editor/assets'), { recursive: true })
+  writeFileSync(join(root, 'editor/assets/stale.js'), 'old bundle')
+  runBuild(root)
+
+  const html = readFileSync(join(root, 'editor/index.html'), 'utf8')
+  assert.match(html, /^<!doctype html>/)
+  assert.ok(html.includes('<style>' + css + '</style>'))
+  assert.ok(html.includes('<div id="root"></div>'))
+  assert.doesNotMatch(html, /\beval\s*\(/)
+  const script = /<script type="module" src="(assets\/editor-[A-Z0-9]+\.js)"><\/script>/.exec(html)
+  assert.ok(script, 'index should reference a hashed module')
+  assert.ok(existsSync(join(root, 'editor', script[1]!)))
+  assert.equal(existsSync(join(root, 'editor/assets/stale.js')), false)
 })
