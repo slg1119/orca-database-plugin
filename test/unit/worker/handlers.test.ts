@@ -6,7 +6,7 @@ import * as worker from '../../../src/worker/index.ts'
 test('app.ping reports the active worker version', async () => {
   const mounted = await mountWorker(worker)
   try {
-    assert.deepEqual(await mounted.request('app.ping'), { ok: true, version: '0.1.0' })
+    assert.deepEqual(await mounted.request('app.ping'), { ok: true, version: '1.0.0' })
   } finally {
     await mounted.deactivate()
   }

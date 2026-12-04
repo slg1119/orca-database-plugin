@@ -7,15 +7,21 @@ and Markdown export.
 
 ## Install and create a workspace
 
-Build and load the development folder from the repository root:
+Install the latest release from GitHub:
 
 ```sh
-cd plugins/db-explorer
+orca plugin install slg1119/orca-database-plugin
+```
+
+DB Explorer runs its own Node.js worker to reach your databases, so Orca asks
+for approval first and prints the exact `--approve <fingerprint>` command to
+run. To work on the plugin itself, load a checkout as a development folder:
+
+```sh
 npm ci
 orca plugin types .
 npm run build
-cd ../..
-orca plugin dev load plugins/db-explorer
+orca plugin dev load .
 ```
 
 In Orca, choose **New file → New database workspace**. The workspace is a
