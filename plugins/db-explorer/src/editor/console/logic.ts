@@ -92,12 +92,18 @@ export async function runQueryWithConfirmation<T extends { confirmed: boolean }>
       return { kind: 'error', code: parsed.code, message: parsed.message }
     }
 
-    const accepted = await confirm({
-      title: 'Confirm dangerous SQL',
-      message: `The statement may make a destructive change.\n\n${parsed.message}`,
-      confirmLabel: 'Run anyway',
-      danger: true,
-    })
+    let accepted: boolean
+    try {
+      accepted = await confirm({
+        title: 'Confirm dangerous SQL',
+        message: `Review the reason before continuing:\n\n• ${parsed.message}`,
+        confirmLabel: 'Run anyway',
+        danger: true,
+      })
+    } catch (confirmError) {
+      const confirmation = parseAppError(confirmError)
+      return { kind: 'error', code: confirmation.code, message: confirmation.message }
+    }
     if (!accepted) return { kind: 'cancelled' }
 
     try {
@@ -113,7 +119,7 @@ export async function runQueryWithConfirmation<T extends { confirmed: boolean }>
 export function appendHistory<T extends QueryHistoryEntry>(
   entries: readonly T[],
   entry: T,
-  cap = LIMITS.historyEntries,
+  cap: number = LIMITS.historyEntries,
 ): T[] {
   const withoutPreviousDuplicate = entries[0]?.sql === entry.sql ? entries.slice(1) : entries
   return [entry, ...withoutPreviousDuplicate].slice(0, Math.max(0, cap))
