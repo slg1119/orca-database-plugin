@@ -2450,8 +2450,18 @@ function handleConsoleSplitKeydown(event, editorPercent, minimum, setEditorPerce
 }
 
 // src/editor/console/persistence.ts
-var consolePersistenceDelayMs = 400;
-function bindConsoleFlushTriggers(flush, subscribeEditorFlush, pageTarget = window, visibilityTarget = document) {
+var consolePersistenceDelayMs = 150;
+function defaultConsoleMirror() {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+function mirrorKey(connId, consoleId) {
+  return `db-explorer:console:${connId}:${consoleId}`;
+}
+function bindConsoleFlushTriggers(flush, subscribeEditorFlush, pageTarget = window, visibilityTarget = document, editorTarget) {
   const flushWithoutWaiting = () => {
     void flush().catch(() => void 0);
   };
@@ -2461,10 +2471,12 @@ function bindConsoleFlushTriggers(flush, subscribeEditorFlush, pageTarget = wind
   const editorFlush = subscribeEditorFlush(flush);
   pageTarget.addEventListener("pagehide", flushWithoutWaiting);
   visibilityTarget.addEventListener("visibilitychange", onVisibilityChange);
+  editorTarget?.addEventListener("focusout", flushWithoutWaiting);
   return {
     dispose() {
       pageTarget.removeEventListener("pagehide", flushWithoutWaiting);
       visibilityTarget.removeEventListener("visibilitychange", onVisibilityChange);
+      editorTarget?.removeEventListener("focusout", flushWithoutWaiting);
       editorFlush.dispose();
     }
   };
@@ -2472,36 +2484,81 @@ function bindConsoleFlushTriggers(flush, subscribeEditorFlush, pageTarget = wind
 function isConsoleRecord(value2) {
   if (typeof value2 !== "object" || value2 === null) return false;
   const record = value2;
-  return typeof record.id === "string" && typeof record.title === "string" && typeof record.sql === "string" && (typeof record.schema === "string" || record.schema === null);
+  return typeof record.id === "string" && typeof record.title === "string" && typeof record.sql === "string" && (typeof record.schema === "string" || record.schema === null) && (record.updatedAt === void 0 || typeof record.updatedAt === "number" && Number.isFinite(record.updatedAt));
 }
-async function restoreConsole(storage, connId, consoleId) {
+function readMirror(mirror, key) {
+  if (!mirror) return null;
+  try {
+    const encoded = mirror.getItem(key);
+    if (!encoded) return null;
+    const record = JSON.parse(encoded);
+    return isConsoleRecord(record) && typeof record.updatedAt === "number" ? record : null;
+  } catch {
+    return null;
+  }
+}
+function writeMirror(mirror, key, record) {
+  try {
+    mirror?.setItem(key, JSON.stringify(record));
+  } catch {
+  }
+}
+async function replaceConsoleRecord(storage, connId, consoleId, record) {
   const stored = await storage.get(`consoles:${connId}`);
-  if (!Array.isArray(stored)) return null;
-  return stored.find((record) => isConsoleRecord(record) && record.id === consoleId) ?? null;
+  const records = Array.isArray(stored) ? stored.filter(isConsoleRecord) : [];
+  await storage.set(`consoles:${connId}`, [...records.filter((item) => item.id !== consoleId), record]);
 }
-function createConsolePersistence(storage, connId, consoleId, delayMs = consolePersistenceDelayMs) {
+async function restoreConsole(storage, connId, consoleId, mirror = defaultConsoleMirror()) {
+  let storedRecord = null;
+  try {
+    const stored = await storage.get(`consoles:${connId}`);
+    if (Array.isArray(stored)) {
+      storedRecord = stored.find((record) => isConsoleRecord(record) && record.id === consoleId) ?? null;
+    }
+  } catch {
+  }
+  const key = mirrorKey(connId, consoleId);
+  const mirroredRecord = readMirror(mirror, key);
+  if (mirroredRecord && (!storedRecord || (mirroredRecord.updatedAt ?? 0) >= (storedRecord.updatedAt ?? 0))) {
+    try {
+      await replaceConsoleRecord(storage, connId, consoleId, mirroredRecord);
+    } catch {
+    }
+    return mirroredRecord;
+  }
+  if (storedRecord) writeMirror(mirror, key, { ...storedRecord, updatedAt: storedRecord.updatedAt ?? 0 });
+  return storedRecord;
+}
+function createConsolePersistence(storage, connId, consoleId, delayMs = consolePersistenceDelayMs, mirror = defaultConsoleMirror(), now = Date.now) {
   let pending = null;
   let timer = null;
   let writes2 = Promise.resolve();
+  let lastUpdatedAt = readMirror(mirror, mirrorKey(connId, consoleId))?.updatedAt ?? 0;
+  const withTimestamp = (record) => {
+    lastUpdatedAt = Math.max(now(), lastUpdatedAt + 1);
+    return { ...record, updatedAt: lastUpdatedAt };
+  };
+  const saveMirror = (record) => {
+    const timestamped = withTimestamp(record);
+    writeMirror(mirror, mirrorKey(connId, consoleId), timestamped);
+    return timestamped;
+  };
   const write = () => {
     if (!pending) return writes2;
     const record = pending;
     pending = null;
-    writes2 = writes2.then(async () => {
-      const stored = await storage.get(`consoles:${connId}`);
-      const records = Array.isArray(stored) ? stored.filter(isConsoleRecord) : [];
-      await storage.set(`consoles:${connId}`, [
-        ...records.filter((item) => item.id !== consoleId),
-        record
-      ]);
-    });
+    writes2 = writes2.then(() => replaceConsoleRecord(storage, connId, consoleId, record));
     void writes2.catch(() => {
     });
     return writes2;
   };
   return {
+    writeMirror: saveMirror,
+    observe(record) {
+      if (typeof record.updatedAt === "number") lastUpdatedAt = Math.max(lastUpdatedAt, record.updatedAt);
+    },
     schedule(record) {
-      pending = record;
+      pending = saveMirror(record);
       if (timer !== null) clearTimeout(timer);
       timer = setTimeout(() => {
         timer = null;
@@ -2519,6 +2576,11 @@ function createConsolePersistence(storage, connId, consoleId, delayMs = consoleP
       timer = null;
     }
   };
+}
+async function runAfterConsolePersistence(persistence, record, run) {
+  persistence.schedule(record);
+  await persistence.flush();
+  return run();
 }
 
 // node_modules/@lezer/common/dist/index.js
@@ -24541,7 +24603,7 @@ function ConsoleTab(props) {
     jobStartedAtRef.current = Date.now();
     setElapsedTick(jobStartedAtRef.current);
     const startedAt = jobStartedAtRef.current;
-    const outcome = await runQueryWithConfirmation(
+    const startQuery = () => runQueryWithConfirmation(
       (input) => services2.withPassword(conn, () => services2.request("query.start", {
         conn,
         consoleId,
@@ -24552,6 +24614,28 @@ function ConsoleTab(props) {
       { confirmed: false },
       services2.confirm
     );
+    let outcome;
+    try {
+      const persistence = persistenceRef.current;
+      if (!persistence) throw new Error("Console persistence is not ready");
+      outcome = await runAfterConsolePersistence(persistence, {
+        id: consoleId,
+        title: `Console: ${conn.name}`,
+        sql: editorRef.current?.state.doc.toString() ?? sqlRef.current,
+        schema: schemaRef.current
+      }, startQuery);
+    } catch (error) {
+      setStarting(false);
+      queryBusyRef.current = false;
+      const parsed = parseAppError(error);
+      setOutputError({
+        sql: target.sql,
+        code: parsed.code,
+        message: `Could not save the console before running: ${parsed.message}`,
+        elapsedMs: Date.now() - startedAt
+      });
+      return;
+    }
     setStarting(false);
     if (outcome.kind === "started") {
       activeJobRef.current = outcome.jobId;
@@ -24627,7 +24711,10 @@ function ConsoleTab(props) {
     };
     const flushTriggers = bindConsoleFlushTriggers(
       flushConsole,
-      (handler) => orca.on("editor.flush", handler)
+      (handler) => orca.on("editor.flush", handler),
+      window,
+      document,
+      editorHost.current ?? void 0
     );
     let disposed = false;
     const open = async () => {
@@ -24641,6 +24728,7 @@ function ConsoleTab(props) {
           (entry) => typeof entry === "object" && entry !== null && typeof entry.sql === "string" && typeof entry.at === "string" && typeof entry.elapsedMs === "number" && typeof entry.ok === "boolean"
         ).slice(0, LIMITS.historyEntries) : []);
         if (saved) {
+          persistence.observe(saved);
           setSqlText(saved.sql);
           setSchema(saved.schema);
           schemaRef.current = saved.schema;
@@ -24869,6 +24957,13 @@ function ConsoleTab(props) {
         colorScheme,
         errorPosition,
         onChange: (value2) => {
+          sqlRef.current = value2;
+          persistenceRef.current?.writeMirror({
+            id: consoleId,
+            title: `Console: ${conn.name}`,
+            sql: value2,
+            schema: schemaRef.current
+          });
           setSqlText(value2);
           setErrorPosition(null);
         },
