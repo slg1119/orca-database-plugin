@@ -23,7 +23,7 @@ function fromWhere(query: TableQuery): { sql: string; params: unknown[] } {
     if (filter.op === 'null') predicates.push(name + ' IS NULL')
     else if (filter.op === 'notnull') predicates.push(name + ' IS NOT NULL')
     else if (filter.op === 'contains') predicates.push(name + '::text ILIKE ' + bind(containsPattern(filter.value)))
-    else predicates.push(name + ' ' + comparisons[filter.op] + ' ' + bind(filter.value))
+    else if ('value' in filter) predicates.push(name + ' ' + comparisons[filter.op] + ' ' + bind(filter.value))
   }
 
   if (query.search) {
