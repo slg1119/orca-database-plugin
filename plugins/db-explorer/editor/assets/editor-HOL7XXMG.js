@@ -26260,6 +26260,28 @@ function setTheme(colorScheme) {
   document.documentElement.classList.add(colorScheme);
   document.documentElement.dataset.theme = colorScheme;
 }
+function noteOpenedWorkspace() {
+  void (async () => {
+    const loaded = await orca.document.get();
+    if (loaded.content.kind !== "text") throw new Error("Database workspace must be a text document");
+    const bytes = new TextEncoder().encode(loaded.content.text);
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    const sha256 = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    let workspaceId;
+    if (orca.host.has("workspace.readContext")) {
+      try {
+        workspaceId = (await orca.host.call("workspace.readContext", {}))?.workspaceId;
+      } catch (error) {
+        console.warn("Could not read the focused workspace", error);
+      }
+    }
+    await orca.plugin.request("workspace.noteOpened", {
+      ...workspaceId ? { workspaceId } : {},
+      sha256,
+      size: bytes.byteLength
+    });
+  })().catch((error) => console.warn("Could not note the opened database workspace", error));
+}
 if (typeof orca?.document?.session !== "function") {
   showMessage("DB Explorer needs the Orca desktop app", "Open a .orcadb file in Orca 1.4.248 or later.");
 } else {
@@ -26270,6 +26292,7 @@ if (typeof orca?.document?.session !== "function") {
     merge: mergeDoc
   }).then((session2) => {
     connectDocSession(session2);
+    noteOpenedWorkspace();
     const colorScheme = document.documentElement.classList.contains("dark") ? "dark" : "light";
     setTheme(colorScheme);
     orca.on("theme", (event) => setTheme(event.colorScheme));

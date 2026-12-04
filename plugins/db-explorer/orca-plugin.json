@@ -42,6 +42,29 @@
         "template": "templates/new.orcadb",
         "icon": "assets/icon.png"
       }
+    ],
+    "commands": [
+      {
+        "id": "open-last",
+        "title": "Open last database workspace",
+        "when": "global"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "open-last",
+        "key": "Mod+Shift+D",
+        "when": "global"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "open-last",
+        "icon": "database",
+        "text": "DB",
+        "tooltip": "Open last database workspace",
+        "command": "open-last"
+      }
     ]
   },
   "capabilities": [
@@ -53,6 +76,12 @@
     },
     {
       "kind": "notifications:show"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
     }
   ]
 }
