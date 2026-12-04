@@ -15,24 +15,77 @@ const secrets = new Map<string, string>()
 const frameListeners = new Map<string, Set<(payload: any) => void>>()
 const workerListeners = new Map<string, Set<(payload: any) => void>>()
 const storageListeners = new Set<(change: { key: string }) => void>()
-let colorScheme: 'light' | 'dark' = 'light'
+let colorScheme: 'light' | 'dark' = new URLSearchParams(window.location.search).get('theme') === 'dark' ? 'dark' : 'light'
 let documentText = serializeOrcadb({ format: 1, connections: sampleConnections })
 let replaceSessionDocument: ((text: string) => void) | null = null
+
+const themeVariables: Record<'light' | 'dark', Record<string, string>> = {
+  light: {
+    '--orca-background': '#ffffff',
+    '--orca-foreground': '#20242c',
+    '--orca-card': '#ffffff',
+    '--orca-card-foreground': '#20242c',
+    '--orca-popover': '#ffffff',
+    '--orca-popover-foreground': '#20242c',
+    '--orca-primary': '#315fcb',
+    '--orca-primary-foreground': '#ffffff',
+    '--orca-secondary': '#f0f2f5',
+    '--orca-secondary-foreground': '#20242c',
+    '--orca-muted': '#f3f4f6',
+    '--orca-muted-foreground': '#707789',
+    '--orca-accent': '#edf0f6',
+    '--orca-accent-foreground': '#20242c',
+    '--orca-destructive': '#c63636',
+    '--orca-destructive-foreground': '#ffffff',
+    '--orca-border': '#d9dde5',
+    '--orca-input': '#c5cad4',
+    '--orca-ring': '#315fcb',
+    '--orca-radius': '.625rem',
+    '--orca-font-sans': '"Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+    '--orca-font-mono': '"SF Mono", SFMono-Regular, ui-monospace, Menlo, monospace',
+  },
+  dark: {
+    '--orca-background': '#10141c',
+    '--orca-foreground': '#bfbdb6',
+    '--orca-card': '#0b0e14',
+    '--orca-card-foreground': '#bfbdb6',
+    '--orca-popover': '#141821',
+    '--orca-popover-foreground': '#798192',
+    '--orca-primary': '#e6b450',
+    '--orca-primary-foreground': '#5d481c',
+    '--orca-secondary': '#1f242e',
+    '--orca-secondary-foreground': '#bfbdb6',
+    '--orca-muted': '#10141c',
+    '--orca-muted-foreground': '#767e8f',
+    '--orca-accent': '#1e242f',
+    '--orca-accent-foreground': '#bfbdb6',
+    '--orca-destructive': '#ff6568',
+    '--orca-destructive-foreground': '#450a0a',
+    '--orca-border': '#1b1f29',
+    '--orca-input': '#5a637833',
+    '--orca-ring': '#e6b450',
+    '--orca-radius': '.625rem',
+    '--orca-font-sans': '"Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+    '--orca-font-mono': '"SF Mono", SFMono-Regular, ui-monospace, Menlo, monospace',
+  },
+}
 
 function emit<T>(listeners: Map<string, Set<(payload: T) => void>>, name: string, payload: T) {
   for (const listener of listeners.get(name) ?? []) listener(payload)
 }
 
 function applyThemeColors() {
-  const dark = colorScheme === 'dark'
   const root = document.documentElement.style
-  root.setProperty('--orca-background', dark ? '#171b21' : '#ffffff')
-  root.setProperty('--orca-foreground', dark ? '#e4e9f0' : '#20242c')
-  root.setProperty('--orca-primary', dark ? '#8ba9ff' : '#4268d5')
-  root.setProperty('--orca-border', dark ? '#343b46' : '#dce0e6')
-  root.setProperty('--orca-muted-foreground', dark ? '#a0a9b5' : '#68717e')
-  root.setProperty('--orca-accent', dark ? '#252c36' : '#f1f3f6')
-  root.setProperty('--orca-destructive', dark ? '#ff7777' : '#c63636')
+  for (const [name, value] of Object.entries(themeVariables[colorScheme])) root.setProperty(name, value)
+}
+
+function toggleTheme() {
+  colorScheme = colorScheme === 'light' ? 'dark' : 'light'
+  document.documentElement.classList.toggle('light', colorScheme === 'light')
+  document.documentElement.classList.toggle('dark', colorScheme === 'dark')
+  applyThemeColors()
+  emit(frameListeners, 'theme', { colorScheme })
+  themeToggle.textContent = `Switch to ${colorScheme === 'light' ? 'dark' : 'light'} theme`
 }
 
 function decode(content: MockContent): SessionValue {
@@ -130,7 +183,17 @@ eventTarget.__dbExplorerMock = {
   }
 }
 document.documentElement.classList.add('light')
+document.documentElement.classList.toggle('dark', colorScheme === 'dark')
+document.documentElement.classList.toggle('light', colorScheme === 'light')
 applyThemeColors()
+const themeToggle = document.createElement('button')
+themeToggle.id = 'dbx-dev-theme-toggle'
+themeToggle.type = 'button'
+themeToggle.textContent = `Switch to ${colorScheme === 'light' ? 'dark' : 'light'} theme`
+themeToggle.title = 'Development preview theme toggle'
+themeToggle.style.cssText = 'position:fixed;right:14px;top:12px;z-index:1000;min-height:28px;padding:4px 9px;border:1px solid var(--dbx-line);border-radius:6px;background:var(--dbx-surface);color:var(--dbx-fg);font:12px system-ui,sans-serif;cursor:pointer'
+themeToggle.addEventListener('click', toggleTheme)
+document.body.append(themeToggle)
 window.addEventListener('dbx:fake-event', event => {
   const detail = (event as CustomEvent<{ name: string; payload: unknown }>).detail
   emit(workerListeners, detail.name, detail.payload)
@@ -139,9 +202,5 @@ window.addEventListener('keydown', event => {
   if (event.key.toLocaleLowerCase() !== 'd' || event.metaKey || event.ctrlKey || event.altKey) return
   const target = event.target
   if (target instanceof HTMLElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return
-  colorScheme = colorScheme === 'light' ? 'dark' : 'light'
-  document.documentElement.classList.toggle('light', colorScheme === 'light')
-  document.documentElement.classList.toggle('dark', colorScheme === 'dark')
-  applyThemeColors()
-  emit(frameListeners, 'theme', { colorScheme })
+  toggleTheme()
 })

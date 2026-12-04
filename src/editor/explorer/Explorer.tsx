@@ -3,7 +3,7 @@ import type { ConnectionConfig, ObjectKind, SchemaInfo } from '../../shared/mode
 import { doc, readOnlyDoc, updateDoc } from '../store/doc.ts'
 import { newConsole, openTab, type TabState } from '../store/tabs.ts'
 import type { EditorServices } from '../services.ts'
-import { buildTree, reduceTree, type NodeLoadState, type TreeAction, type TreeNode, type TreeState } from './tree-model.ts'
+import { buildTree, childTreeLevel, reduceTree, supportsMaterializedViews, treeIndentPx, type NodeLoadState, type TreeAction, type TreeNode, type TreeState } from './tree-model.ts'
 
 type Props = { services: EditorServices; onAddConnection(): void }
 type MenuState = { x: number; y: number; node: TreeNode } | null
@@ -65,15 +65,16 @@ export function Explorer({ services, onAddConnection }: Props) {
         }))
       } else if (node.kind === 'schema' && node.schema) {
         const result = await services.withPassword(conn, () => services.request('meta.objects', { conn, schema: node.schema! }))
+        const hasMaterializedViews = supportsMaterializedViews(conn.driver)
         children = [
           { id: `group:${node.id}:tables`, label: 'Tables', kind: 'group', connId: conn.id, schema: node.schema, collection: 'tables' },
           { id: `group:${node.id}:views`, label: 'Views', kind: 'group', connId: conn.id, schema: node.schema, collection: 'views' },
-          { id: `group:${node.id}:matviews`, label: 'Materialized views', kind: 'group', connId: conn.id, schema: node.schema, collection: 'matviews' }
+          ...(hasMaterializedViews ? [{ id: `group:${node.id}:matviews`, label: 'Materialized views', kind: 'group' as const, connId: conn.id, schema: node.schema, collection: 'matviews' as const }] : [])
         ]
         preloaded = [
           { group: children[0]!, children: result.tables.map(row => objectNode(conn.id, node.schema!, 'table', row.name)) },
           { group: children[1]!, children: result.views.map(row => objectNode(conn.id, node.schema!, 'view', row.name)) },
-          { group: children[2]!, children: result.matviews.map(row => objectNode(conn.id, node.schema!, 'matview', row.name)) }
+          ...(hasMaterializedViews ? [{ group: children[2]!, children: result.matviews.map(row => objectNode(conn.id, node.schema!, 'matview', row.name)) }] : [])
         ]
       } else if (node.kind === 'object' && node.schema && node.name) {
         const result = await services.withPassword(conn, () => services.request('meta.columns', { conn, schema: node.schema!, table: node.name! }))
@@ -196,7 +197,7 @@ export function Explorer({ services, onAddConnection }: Props) {
           event.preventDefault(); const node = allNodes(visibleRoots, state).find(row => row.id === item.dataset.nodeId); if (node) node.kind === 'object' ? openObject(node) : toggle(node)
         }
       }}>
-        {visibleRoots.map(node => <TreeBranch key={node.id} node={node} state={state} parentId={null} connState={node.kind === 'connection' ? connectionStatus(node.connId ?? '') : undefined} onToggle={toggle} onOpen={openObject} onContext={(event, node) => { event.preventDefault(); setMenu({ x: event.clientX, y: event.clientY, node }) }} onRetry={load} focusedId={focusedId} setFocusedId={setFocusedId} />)}
+        {visibleRoots.map(node => <TreeBranch key={node.id} node={node} state={state} level={1} parentId={null} connState={node.kind === 'connection' ? connectionStatus(node.connId ?? '') : undefined} onToggle={toggle} onOpen={openObject} onContext={(event, node) => { event.preventDefault(); setMenu({ x: event.clientX, y: event.clientY, node }) }} onRetry={load} focusedId={focusedId} setFocusedId={setFocusedId} />)}
       </div>}
     <div class="explorer-resizer" role="separator" aria-orientation="vertical" aria-label="Resize explorer" onPointerDown={event => {
       const startX = event.clientX, startWidth = width
@@ -223,7 +224,7 @@ export function Explorer({ services, onAddConnection }: Props) {
 }
 
 function TreeBranch(props: {
-  node: TreeNode; state: TreeState; parentId: string | null; connState?: string;
+  node: TreeNode; state: TreeState; level: number; parentId: string | null; connState?: string;
   onToggle(node: TreeNode): void; onOpen(node: TreeNode): void; onContext(event: MouseEvent, node: TreeNode): void;
   onRetry(node: TreeNode): Promise<void>; focusedId: string | null; setFocusedId(id: string): void
 }) {
@@ -233,7 +234,7 @@ function TreeBranch(props: {
   const expandable = nodeCanExpand(node)
   const expanded = Boolean(current.expanded || node.expanded)
   return <div class="tree-branch" key={node.id}>
-    <div class="tree-row" role="treeitem" data-node-id={node.id} data-parent-id={props.parentId ?? ''} aria-expanded={expandable ? expanded : undefined} aria-level={depth(node.id)} tabIndex={props.focusedId === node.id || props.focusedId === null && node.kind === 'connection' ? 0 : -1}
+    <div class="tree-row" role="treeitem" data-node-id={node.id} data-parent-id={props.parentId ?? ''} aria-expanded={expandable ? expanded : undefined} aria-level={props.level} style={{ paddingLeft: `${treeIndentPx(props.level)}px` }} tabIndex={props.focusedId === node.id || props.focusedId === null && node.kind === 'connection' ? 0 : -1}
       onFocus={() => props.setFocusedId(node.id)} onDblClick={() => node.kind === 'object' ? props.onOpen(node) : props.onToggle(node)} onKeyDown={event => { if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') { event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect(); props.onContext(new MouseEvent('contextmenu', { clientX: rect.left + 20, clientY: rect.bottom }), node) } }}
       onContextMenu={event => props.onContext(event, node)} onClick={() => expandable ? props.onToggle(node) : node.kind === 'object' ? props.onOpen(node) : undefined}>
       <span class="tree-caret">{expandable ? expanded ? '▾' : '▸' : '·'}</span>
@@ -245,7 +246,7 @@ function TreeBranch(props: {
       {current.status === 'loading' && <span class="spinner small-spinner" aria-label="Loading" />}
     </div>
     {expanded && current.status === 'error' && <div class="tree-error" role="alert"><span>{current.error}</span><button onClick={() => void props.onRetry(node)}>Retry</button></div>}
-    {expanded && current.status === 'loaded' && children.map(child => <TreeBranch key={child.id} {...props} node={child} parentId={node.id} connState={undefined} />)}
+    {expanded && current.status === 'loaded' && children.map(child => <TreeBranch key={child.id} {...props} node={child} level={childTreeLevel(props.level)} parentId={node.id} connState={undefined} />)}
   </div>
 }
 
@@ -260,7 +261,6 @@ function menuItems(node: TreeNode): { action: string; label: string }[] {
   return [{ action: 'copy', label: 'Copy name' }, { action: 'refresh', label: 'Refresh' }]
 }
 function allNodes(nodes: TreeNode[], state: TreeState): TreeNode[] { return nodes.flatMap(node => [node, ...allNodes(state[node.id]?.children ?? node.children ?? [], state)]) }
-function depth(id: string): number { return (id.match(/:/g)?.length ?? 0) + 1 }
 function connectionColor(id?: string): string { return doc.value.connections.find(conn => conn.id === id)?.color ?? '' }
 function driverName(id?: string): string { return doc.value.connections.find(conn => conn.id === id)?.driver ?? '' }
 function isReadOnly(id?: string): boolean { return Boolean(doc.value.connections.find(conn => conn.id === id)?.readOnly) }
