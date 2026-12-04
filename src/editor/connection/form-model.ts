@@ -1,0 +1,18 @@
+import { DEFAULT_PORTS, type ConnectionConfig, type DriverId } from '../../shared/model.ts'
+
+export type ConnectionErrors = Partial<Record<'name' | 'host' | 'port' | 'database', string>>
+
+export function changeDriver(conn: ConnectionConfig, driver: DriverId): ConnectionConfig {
+  const port = conn.port === DEFAULT_PORTS[conn.driver] ? DEFAULT_PORTS[driver] : conn.port
+  return { ...conn, driver, port }
+}
+
+export function validateConnection(conn: ConnectionConfig): ConnectionErrors {
+  const errors: ConnectionErrors = {}
+  if (!conn.name.trim()) errors.name = 'Name is required'
+  if (!conn.host.trim() && !conn.connectString?.trim()) errors.host = 'Host is required'
+  if (!Number.isInteger(conn.port) || conn.port < 1 || conn.port > 65535) errors.port = 'Port must be an integer from 1 to 65535'
+  if (conn.driver === 'postgres' && !conn.database?.trim()) errors.database = 'Database is required'
+  if (conn.driver === 'oracle' && !conn.database?.trim() && !conn.connectString?.trim()) errors.database = 'Service name is required'
+  return errors
+}
