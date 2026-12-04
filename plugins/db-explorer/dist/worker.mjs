@@ -38,6 +38,25 @@ function secretKey(connId, name) {
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+function sanitizeLocalOverrides(value) {
+  if (!isRecord(value)) return {};
+  const local = {};
+  if (typeof value.user === "string") local.user = value.user;
+  if (isRecord(value.tls)) {
+    const tls = {};
+    if (typeof value.tls.caFile === "string" || value.tls.caFile === null) tls.caFile = value.tls.caFile;
+    if (typeof value.tls.walletDir === "string" || value.tls.walletDir === null) tls.walletDir = value.tls.walletDir;
+    if (Object.keys(tls).length) local.tls = tls;
+  }
+  if (isRecord(value.ssh)) {
+    const ssh = {};
+    if (typeof value.ssh.user === "string") ssh.user = value.ssh.user;
+    if (value.ssh.auth === "agent" || value.ssh.auth === "key" || value.ssh.auth === "password") ssh.auth = value.ssh.auth;
+    if (typeof value.ssh.keyFile === "string" || value.ssh.keyFile === null) ssh.keyFile = value.ssh.keyFile;
+    if (Object.keys(ssh).length) local.ssh = ssh;
+  }
+  return local;
+}
 function createCredentials(orca) {
   const sessionSecrets = /* @__PURE__ */ new Map();
   async function secretsProtection() {
@@ -77,7 +96,7 @@ function createCredentials(orca) {
     return isRecord(value) ? value : {};
   }
   async function saveLocal(connId, local, secrets = {}) {
-    await orca.storage.set(`conn:${connId}:local`, local);
+    await orca.storage.set(`conn:${connId}:local`, sanitizeLocalOverrides(local));
     const values = {
       password: secrets.password,
       "ssh-password": secrets.sshPassword,
@@ -229,37 +248,65 @@ function formatter(columns, options) {
     }
   }
 }
-function buildExport(columns, rows, options) {
+function exportBuilder(columns, options) {
   const maxRows = options.maxRows ?? LIMITS.exportMaxRows;
   const maxBytes = options.maxBytes ?? LIMITS.exportMaxBytes;
   const format = formatter(columns, options);
-  if (Buffer.byteLength(format.empty) > maxBytes) return { text: "", rows: 0, truncated: true };
+  const tooLargeEmpty = Buffer.byteLength(format.empty) > maxBytes;
   const parts = [format.header];
   let bytes = Buffer.byteLength(format.header) + Buffer.byteLength(format.footer);
   let count = 0;
-  let truncated = false;
+  let truncated = tooLargeEmpty;
+  let stopped = tooLargeEmpty;
+  return {
+    append(row) {
+      if (stopped) return false;
+      if (count >= maxRows) {
+        truncated = true;
+        stopped = true;
+        return false;
+      }
+      let minimumBytes = 0;
+      for (const value of row) {
+        if (typeof value === "string") minimumBytes += value.length;
+        else if (value instanceof Uint8Array) minimumBytes += value.length * 2;
+      }
+      if (bytes + minimumBytes > maxBytes) {
+        truncated = true;
+        stopped = true;
+        return false;
+      }
+      const text = format.row(row, count);
+      const size = Buffer.byteLength(text);
+      if (bytes + size > maxBytes) {
+        truncated = true;
+        stopped = true;
+        return false;
+      }
+      parts.push(text);
+      bytes += size;
+      count++;
+      return true;
+    },
+    finish() {
+      const text = tooLargeEmpty ? "" : count ? parts.join("") + format.footer : format.empty;
+      return { text, rows: count, truncated };
+    }
+  };
+}
+function buildExport(columns, rows, options) {
+  const builder = exportBuilder(columns, options);
   for (const row of rows) {
-    let minimumBytes = 0;
-    for (const value of row) {
-      if (typeof value === "string") minimumBytes += value.length;
-      else if (value instanceof Uint8Array) minimumBytes += value.length * 2;
-    }
-    if (count >= maxRows || bytes + minimumBytes > maxBytes) {
-      truncated = true;
-      break;
-    }
-    const text2 = format.row(row, count);
-    const size = Buffer.byteLength(text2);
-    if (bytes + size > maxBytes) {
-      truncated = true;
-      break;
-    }
-    parts.push(text2);
-    bytes += size;
-    count++;
+    if (!builder.append(row)) break;
   }
-  const text = count ? parts.join("") + format.footer : format.empty;
-  return { text, rows: count, truncated };
+  return builder.finish();
+}
+async function buildExportAsync(columns, rows, options) {
+  const builder = exportBuilder(columns, options);
+  for await (const row of rows) {
+    if (!builder.append(row)) break;
+  }
+  return builder.finish();
 }
 function characterBytes(point, jsonEncoded) {
   if (jsonEncoded) {
@@ -300,24 +347,50 @@ function splitText(text, maxChunkBytes, jsonEncoded) {
   if (bytes) chunks.push(text.slice(start));
   return chunks;
 }
+var exportClock = {
+  setTimeout(callback, delayMs) {
+    const timer = globalThis.setTimeout(callback, delayMs);
+    timer.unref?.();
+    return timer;
+  },
+  clearTimeout(handle) {
+    globalThis.clearTimeout(handle);
+  }
+};
 var ExportStore = class {
   exports = /* @__PURE__ */ new Map();
   nextId = 1;
+  clock;
+  constructor(options = {}) {
+    this.clock = options.clock ?? exportClock;
+  }
   put(text, _info) {
     const exportId = `e-${this.nextId++}`;
     const responseOverhead = Buffer.byteLength(JSON.stringify({ data: "" }));
     const chunks = splitText(text, LIMITS.answerBudgetBytes - responseOverhead, true);
-    this.exports.set(exportId, chunks);
+    if (chunks.length) {
+      while (this.exports.size >= 3) {
+        const oldest = this.exports.keys().next().value;
+        if (oldest === void 0) break;
+        this.drop(oldest);
+      }
+      const timer = this.clock.setTimeout(() => this.exports.delete(exportId), 10 * 6e4);
+      this.exports.set(exportId, { chunks, fetched: /* @__PURE__ */ new Set(), timer });
+    }
     return { exportId, bytes: Buffer.byteLength(text), chunks: chunks.length };
   }
   chunk(exportId, index) {
-    const chunks = this.exports.get(exportId);
-    if (!chunks) throw appError("stale", `Export ${exportId} is no longer available`);
-    const chunk = Number.isInteger(index) && index >= 0 ? chunks[index] : void 0;
+    const stored = this.exports.get(exportId);
+    if (!stored) throw appError("stale", `Export ${exportId} is no longer available`);
+    const chunk = Number.isInteger(index) && index >= 0 ? stored.chunks[index] : void 0;
     if (chunk === void 0) throw appError("invalid", "Export chunk index is out of range");
+    stored.fetched.add(index);
+    if (stored.fetched.size === stored.chunks.length) this.drop(exportId);
     return chunk;
   }
   drop(exportId) {
+    const stored = this.exports.get(exportId);
+    if (stored) this.clock.clearTimeout(stored.timer);
     this.exports.delete(exportId);
   }
 };
@@ -565,10 +638,26 @@ function registerTableHandlers(context) {
       const page = driver.pageSql({ ...query, offset: input.offset, limit: limit + 1 });
       const outcome = await session.execute(page.sql, { maxRows: limit + 1, params: page.params });
       if (outcome.kind !== "rows") throw appError("driver", "Table page query did not return rows");
+      const columns = columnsOnly(detail.columns);
+      const sourceRows = outcome.rows.slice(0, limit);
+      const rows = [];
+      const sourceHasMore = outcome.rows.length > limit || outcome.truncated;
+      let hasMore = sourceHasMore;
+      for (const [index, row] of sourceRows.entries()) {
+        rows.push(row.map(toCell));
+        const candidateHasMore = sourceHasMore || index < sourceRows.length - 1;
+        const bytes = Buffer.byteLength(JSON.stringify({ columns, rows, hasMore: candidateHasMore }));
+        if (bytes > LIMITS.answerBudgetBytes && rows.length > 1) {
+          rows.pop();
+          hasMore = true;
+          break;
+        }
+        hasMore = candidateHasMore;
+      }
       return {
-        columns: columnsOnly(detail.columns),
-        rows: outcome.rows.slice(0, limit).map((row) => row.map(toCell)),
-        hasMore: outcome.rows.length > limit || outcome.truncated
+        columns,
+        rows,
+        hasMore
       };
     });
   });
@@ -648,27 +737,39 @@ function registerTableHandlers(context) {
 function isResultSource(source) {
   return typeof source.resultId === "string";
 }
-function isTableSort(sort) {
-  return sort === void 0 || sort.every((item) => typeof item.column === "string");
+function tableSort(value) {
+  if (!Array.isArray(value)) return void 0;
+  return value.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const column = item.column;
+    const dir = item.dir;
+    if (typeof column !== "string" || dir !== "asc" && dir !== "desc") return [];
+    return [{ column, dir }];
+  });
 }
 function registerExportHandlers(context) {
   const { orca, sessions: sessions2, results, exports } = context;
   orca.panels.handle("export.start", async (input) => {
     if (!input.source || !["csv", "json", "sql", "markdown"].includes(input.format)) throw appError("invalid", "Export source or format is invalid");
-    let columns;
-    let rows;
-    let quoteIdent2;
+    let built;
     let tableName = input.tableName;
     let sourceTruncated = false;
     if (isResultSource(input.source)) {
       const sort = input.sort;
       const filter = input.filter;
-      columns = results.columns(input.source.resultId);
-      rows = results.rows(input.source.resultId, sort, filter);
+      const columns = results.columns(input.source.resultId);
+      const rows = results.rows(input.source.resultId, sort, filter);
       const meta = results.meta(input.source.resultId);
       sourceTruncated = meta.truncated;
       if (!tableName) tableName = meta.sourceTable?.table ?? "result";
-      quoteIdent2 = context.jobs.quoteIdentForResult(input.source.resultId) ?? ((name) => name);
+      const quoteIdent2 = context.jobs.quoteIdentForResult(input.source.resultId) ?? ((name) => name);
+      built = buildExport(columns, rows, {
+        format: input.format,
+        tableName: tableName ?? "result",
+        quoteIdent: quoteIdent2,
+        maxRows: LIMITS.exportMaxRows,
+        maxBytes: LIMITS.exportMaxBytes
+      });
     } else {
       const source = input.source;
       const conn = requireConn(source.conn);
@@ -676,39 +777,35 @@ function registerExportHandlers(context) {
       const table = source.table;
       if (!schema || !table) throw appError("invalid", "Schema and table are required");
       const detail = await tableDetail(context, conn, schema, table);
-      const sort = isTableSort(input.sort) ? input.sort : void 0;
+      const sort = tableSort(input.sort);
       const filter = input.filter;
-      const allRows = [];
-      let driverQuoteIdent = (name) => name;
-      const truncatedByLimit = await sessions2.withMeta(conn, async (session, driver) => {
-        driverQuoteIdent = driver.quoteIdent.bind(driver);
-        let offset = 0;
-        while (allRows.length <= LIMITS.exportMaxRows) {
-          const pageSize = Math.min(1e3, LIMITS.exportMaxRows + 1 - allRows.length);
-          if (pageSize <= 0) return true;
-          const query = toTableQuery(schema, table, detail.columns, sort, filter);
-          const page = driver.pageSql({ ...query, offset, limit: pageSize });
-          const outcome = await session.execute(page.sql, { maxRows: pageSize, params: page.params });
-          if (outcome.kind !== "rows") throw appError("driver", "Table export query did not return rows");
-          allRows.push(...outcome.rows);
-          offset += outcome.rows.length;
-          if (outcome.truncated || outcome.rows.length === 0 || outcome.rows.length < pageSize) return outcome.truncated;
-        }
-        return allRows.length > LIMITS.exportMaxRows;
-      });
-      columns = columnsOnly(detail.columns);
-      rows = allRows;
-      sourceTruncated = truncatedByLimit;
       if (!tableName) tableName = table;
-      quoteIdent2 = driverQuoteIdent;
+      built = await sessions2.withMeta(conn, async (session, driver) => {
+        async function* tableRows() {
+          let offset = 0;
+          while (offset <= LIMITS.exportMaxRows) {
+            const pageSize = Math.min(1e3, LIMITS.exportMaxRows + 1 - offset);
+            const query = toTableQuery(schema, table, detail.columns, sort, filter);
+            const page = driver.pageSql({ ...query, offset, limit: pageSize });
+            const outcome = await session.execute(page.sql, { maxRows: pageSize, params: page.params });
+            if (outcome.kind !== "rows") throw appError("driver", "Table export query did not return rows");
+            for (const row of outcome.rows) {
+              offset++;
+              yield row;
+            }
+            if (outcome.truncated) sourceTruncated = true;
+            if (outcome.truncated || outcome.rows.length === 0 || outcome.rows.length < pageSize) return;
+          }
+        }
+        return buildExportAsync(columnsOnly(detail.columns), tableRows(), {
+          format: input.format,
+          tableName: tableName ?? "result",
+          quoteIdent: driver.quoteIdent.bind(driver),
+          maxRows: LIMITS.exportMaxRows,
+          maxBytes: LIMITS.exportMaxBytes
+        });
+      });
     }
-    const built = buildExport(columns, rows, {
-      format: input.format,
-      tableName: tableName ?? "result",
-      quoteIdent: quoteIdent2,
-      maxRows: LIMITS.exportMaxRows,
-      maxBytes: LIMITS.exportMaxBytes
-    });
     const truncated = built.truncated || sourceTruncated;
     const stored = exports.put(built.text, { rows: built.rows, truncated });
     return { ...stored, rows: built.rows, truncated };
@@ -720,6 +817,28 @@ function registerExportHandlers(context) {
 function requiredText3(value, label) {
   if (typeof value !== "string" || !value) throw appError("invalid", `${label} is required`);
   return value;
+}
+function boundedCompletion(completion) {
+  const schemas = /* @__PURE__ */ Object.create(null);
+  const tableCounts = /* @__PURE__ */ new Map();
+  let schemaCount = 0;
+  let bytes = Buffer.byteLength('{"schemas":{}}');
+  schemaLoop: for (const [schema, tables] of Object.entries(completion)) {
+    for (const [table, columns] of Object.entries(tables)) {
+      const tableCount = tableCounts.get(schema) ?? 0;
+      const tableEntryBytes = Buffer.byteLength(JSON.stringify(table)) + 1 + Buffer.byteLength(JSON.stringify(columns));
+      const additionalBytes = tableCount === 0 ? (schemaCount > 0 ? 1 : 0) + Buffer.byteLength(JSON.stringify(schema)) + 3 + tableEntryBytes : 1 + tableEntryBytes;
+      if (bytes + additionalBytes > LIMITS.answerBudgetBytes) break schemaLoop;
+      if (tableCount === 0) {
+        schemas[schema] = /* @__PURE__ */ Object.create(null);
+        schemaCount++;
+      }
+      schemas[schema][table] = columns;
+      tableCounts.set(schema, tableCount + 1);
+      bytes += additionalBytes;
+    }
+  }
+  return { schemas };
 }
 function registerMetaHandlers(context) {
   const { orca, sessions: sessions2 } = context;
@@ -753,7 +872,8 @@ function registerMetaHandlers(context) {
     const conn = requireConn(input?.conn);
     return sessions2.withMeta(conn, async (session, driver) => {
       const schemas = conn.schemas ?? (await driver.introspect.schemas(session)).schemas.filter((schema) => !schema.isSystem).map((schema) => schema.name);
-      return { schemas: await driver.introspect.completion(session, schemas, LIMITS.completionMaxTables) };
+      const completion = await driver.introspect.completion(session, schemas, LIMITS.completionMaxTables);
+      return boundedCompletion(completion);
     });
   });
 }
@@ -994,7 +1114,7 @@ function splitStatements(sql, dialect) {
 
 // src/shared/sql/classify.ts
 var reads = /* @__PURE__ */ new Set(["SELECT", "SHOW", "DESCRIBE", "DESC", "VALUES", "TABLE"]);
-var sessions = /* @__PURE__ */ new Set(["SET", "USE", "RESET"]);
+var sessions = /* @__PURE__ */ new Set(["SET", "USE"]);
 var transactions = /* @__PURE__ */ new Set(["BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE"]);
 var dml = /* @__PURE__ */ new Set(["INSERT", "UPDATE", "DELETE", "MERGE"]);
 var writes = /* @__PURE__ */ new Set([...dml, "REPLACE", "CALL", "EXEC", "EXECUTE", "DO", "COPY", "LOAD"]);
@@ -1066,7 +1186,11 @@ function classifyTokens(tokens, dialect) {
   if (first === "WITH") {
     return tokens.some((token) => dml.has(token)) ? "write" : "read";
   }
-  if (first === "EXPLAIN") return classifyExplain(tokens, dialect);
+  if (first === "RESET") return dialect === "mysql" ? "write" : "session";
+  if (first === "EXPLAIN") {
+    if (dialect === "oracle" && tokens[1] === "PLAN") return "write";
+    return classifyExplain(tokens, dialect);
+  }
   if (first === "SELECT") {
     if (containsPair(tokens, "FOR", "UPDATE")) return "write";
     if (dialect === "postgres" && topLevel(tokens).includes("INTO")) return "write";
@@ -1105,6 +1229,10 @@ function setsOff(tokens, index, allowTo) {
   return (operator === "=" || allowTo && operator === "TO") && ["OFF", "FALSE", "0", "'OFF'", "'FALSE'", "'0'"].includes(value);
 }
 function postgresUnlocks(tokens) {
+  if (tokens[0] === "RESET") {
+    if (["ALL", "ROLE", "DEFAULT_TRANSACTION_READ_ONLY", '"DEFAULT_TRANSACTION_READ_ONLY"'].includes(tokens[1] ?? "")) return true;
+    if (startsWith(tokens, "RESET", "SESSION", "AUTHORIZATION")) return true;
+  }
   if (tokens[0] === "SET") {
     const index = ["SESSION", "LOCAL"].includes(tokens[1] ?? "") ? 2 : 1;
     if (["DEFAULT_TRANSACTION_READ_ONLY", '"DEFAULT_TRANSACTION_READ_ONLY"'].includes(tokens[index] ?? "")) {
@@ -1152,6 +1280,7 @@ function mapDriverError(driver, error, options = { hasPassword: false }) {
 }
 
 // src/worker/jobs.ts
+var MAX_STATEMENTS_PER_JOB = 500;
 var defaultClock = {
   now: () => Date.now(),
   setTimeout: (callback, delayMs) => setTimeout(callback, delayMs),
@@ -1179,9 +1308,12 @@ var JobRunner = class {
     if (!Number.isInteger(input.maxRows) || input.maxRows < 1 || input.maxRows > LIMITS.fetchAllRows) {
       throw appError("invalid", "maxRows must be a positive integer no greater than 100000");
     }
+    const statements = splitStatements(input.sql, input.conn.driver);
+    if (statements.length > MAX_STATEMENTS_PER_JOB) {
+      throw appError("invalid", "Scripts are limited to 500 statements per query");
+    }
     const active = this.activeConsoles.get(input.consoleId);
     if (active) throw appError("conflict", `Console ${input.consoleId} already has a running query`);
-    const statements = splitStatements(input.sql, input.conn.driver);
     if (input.conn.readOnly) {
       for (const statement of statements) {
         const kind = classify(statement.text, input.conn.driver);

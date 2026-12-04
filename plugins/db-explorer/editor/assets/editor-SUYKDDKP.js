@@ -1057,6 +1057,7 @@ var connectionKeys = [
   "schemas"
 ];
 var docKeys = ["format", "connections"];
+var credentialKeys = /* @__PURE__ */ new Set(["password", "passwd", "pwd", "passphrase", "secret", "token", "privatekey"]);
 function isObject(value2) {
   return typeof value2 === "object" && value2 !== null && !Array.isArray(value2);
 }
@@ -1094,12 +1095,18 @@ function orderKeys(value2, keys) {
     ...Object.entries(value2).filter(([key]) => !keys.includes(key))
   ]);
 }
+function withoutCredentialKeys(value2) {
+  return Object.fromEntries(Object.entries(value2).filter(([key]) => !credentialKeys.has(key.toLowerCase())));
+}
 function serializeOrcadb(doc3) {
   const connections = doc3.connections.map((connection) => {
-    const ordered = orderKeys(connection, connectionKeys);
+    const ordered = orderKeys(withoutCredentialKeys(connection), connectionKeys);
     for (const [key, keys] of [["oracle", ["sid"]], ["tls", ["mode"]], ["ssh", ["host", "port"]]]) {
       const nested = ordered[key];
-      if (isObject(nested)) ordered[key] = orderKeys(nested, keys);
+      if (isObject(nested)) {
+        const safe = key === "tls" || key === "ssh" ? withoutCredentialKeys(nested) : nested;
+        ordered[key] = orderKeys(safe, keys);
+      }
     }
     return ordered;
   });
@@ -2270,7 +2277,7 @@ function splitStatements(sql2, dialect2) {
 
 // src/shared/sql/classify.ts
 var reads = /* @__PURE__ */ new Set(["SELECT", "SHOW", "DESCRIBE", "DESC", "VALUES", "TABLE"]);
-var sessions = /* @__PURE__ */ new Set(["SET", "USE", "RESET"]);
+var sessions = /* @__PURE__ */ new Set(["SET", "USE"]);
 var transactions = /* @__PURE__ */ new Set(["BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE"]);
 var dml = /* @__PURE__ */ new Set(["INSERT", "UPDATE", "DELETE", "MERGE"]);
 var writes = /* @__PURE__ */ new Set([...dml, "REPLACE", "CALL", "EXEC", "EXECUTE", "DO", "COPY", "LOAD"]);
@@ -2342,7 +2349,11 @@ function classifyTokens(tokens2, dialect2) {
   if (first === "WITH") {
     return tokens2.some((token) => dml.has(token)) ? "write" : "read";
   }
-  if (first === "EXPLAIN") return classifyExplain(tokens2, dialect2);
+  if (first === "RESET") return dialect2 === "mysql" ? "write" : "session";
+  if (first === "EXPLAIN") {
+    if (dialect2 === "oracle" && tokens2[1] === "PLAN") return "write";
+    return classifyExplain(tokens2, dialect2);
+  }
   if (first === "SELECT") {
     if (containsPair(tokens2, "FOR", "UPDATE")) return "write";
     if (dialect2 === "postgres" && topLevel(tokens2).includes("INTO")) return "write";
