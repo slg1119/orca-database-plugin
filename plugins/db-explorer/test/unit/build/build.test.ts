@@ -213,6 +213,12 @@ test('grid drag selection suppresses native cell text selection', () => {
   assert.match(grid, /onPointerDown=\{event => \{[^}]*event\.preventDefault\(\)[^}]*dragSelection\.current = true/s)
 })
 
+test('grid numeric alignment uses column types for every database dialect', () => {
+  const grid = readFileSync(join(pluginRoot, 'src/editor/grid/Grid.tsx'), 'utf8')
+  assert.match(grid, /cellClass\(cell,\s*isNumericColumnType\(column\.type\)\)/)
+  assert.doesNotMatch(grid, /const numericColumn =/)
+})
+
 test('dev build loads the mock before the editor and production removes dev output', (t) => {
   const root = copyProject(t)
   mkdirSync(join(root, 'src/editor/dev'), { recursive: true })

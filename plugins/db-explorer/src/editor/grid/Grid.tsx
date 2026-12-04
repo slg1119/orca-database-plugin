@@ -24,13 +24,11 @@ import {
 import type { FilterDraftState, GridSelection } from './gridLogic.ts'
 import type { GridFilterState, GridPage, GridSortState, GridSource } from './types.ts'
 import { formatRowCount } from '../row-count.ts'
-import { formatAggregateValues } from './aggregate.ts'
+import { formatAggregateValues, isNumericColumnType } from './aggregate.ts'
 
 const rowHeight = 30
 const headerHeight = 60
 const overscan = 8
-const numericColumn = /(?:^|\b)(?:tinyint|smallint|mediumint|int|integer|bigint|decimal|numeric|number|real|float|double|binary_float|binary_double)(?:\b|\()/i
-
 type ContextMenuState = { x: number; y: number; row: number; col: number }
 type CopyBuffer = { source: GridSource; selection: GridSelection; rows: Map<number, Cell[]> }
 type Props = {
@@ -502,7 +500,7 @@ export function Grid(props: Props): JSX.Element {
                   const cell = row?.[colIndex]
                   const selected = isCellSelected(selection, rowIndex, colIndex, Math.max(rowCount, loadedEnd), source.columns.length)
                   const content = row ? displayCell(cell ?? null) : '…'
-                  return <td key={`${column.name}-${colIndex}`} class={`${cellClass(cell, numericColumn.test(column.type))}${selected ? ' is-selected' : ''}`} aria-selected={selected} title={content} onPointerDown={event => {
+                  return <td key={`${column.name}-${colIndex}`} class={`${cellClass(cell, isNumericColumnType(column.type))}${selected ? ' is-selected' : ''}`} aria-selected={selected} title={content} onPointerDown={event => {
                     if (event.button !== 0) return
                     event.preventDefault()
                     dragSelection.current = true
