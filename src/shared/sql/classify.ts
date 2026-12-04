@@ -32,6 +32,36 @@ function tokensOf(text: string, dialect: Dialect): string[] {
   return withoutLeadingParens(tokens)
 }
 
+function postgresSetConfigUnlocks(text: string): boolean {
+  const tokens: { text: string; kind: string }[] = []
+  for (let i = 0; i < text.length;) {
+    const token = scanToken(text, i, 'postgres')
+    if (token.kind !== 'space' && token.kind !== 'comment') {
+      tokens.push({ text: text.slice(i, token.end), kind: token.kind })
+    }
+    i = token.end
+  }
+
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!
+    const quotedIdentifier = token.kind === 'quoted' && token.text.startsWith('"')
+      ? token.text.slice(1, -1).replaceAll('""', '"')
+      : null
+    if (token.kind !== 'word' && quotedIdentifier === null) continue
+    if ((quotedIdentifier ?? token.text).toLowerCase() !== 'set_config' || tokens[i + 1]?.text !== '(') continue
+
+    const firstArg = tokens[i + 2]
+    if (!firstArg) return true
+    const raw = firstArg.text
+    const stringLiteral = firstArg.kind === 'quoted'
+      && (raw.startsWith("'") || /^[eE]'/.test(raw) || (raw.startsWith('$') && raw.indexOf('$', 1) > 0))
+    if (!stringLiteral) return true
+    if (raw.toLowerCase().includes('transaction_read_only')) return true
+    if (tokens[i + 3]?.text !== ',') return true
+  }
+  return false
+}
+
 function withoutLeadingParens(tokens: string[]): string[] {
   let i = 0
   while (tokens[i] === '(') i++
@@ -169,7 +199,7 @@ function mysqlUnlocks(tokens: string[]): boolean {
 
 export function unlocksWrites(text: string, dialect: Dialect): boolean {
   const tokens = tokensOf(text, dialect)
-  if (dialect === 'postgres') return postgresUnlocks(tokens)
+  if (dialect === 'postgres') return postgresSetConfigUnlocks(text) || postgresUnlocks(tokens)
   if (dialect === 'mysql') return mysqlUnlocks(tokens)
   return startsWith(tokens, 'SET', 'TRANSACTION', 'READ', 'WRITE')
 }
