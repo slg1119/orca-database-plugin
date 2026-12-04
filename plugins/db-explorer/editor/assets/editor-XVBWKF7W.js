@@ -26298,6 +26298,28 @@ function App() {
   ] });
 }
 
+// src/editor/workspace-note.ts
+var MIN_NOTE_INTERVAL_MS = 2e3;
+function watchWorkspaceNoteEvents(noteOpened, page, focusedWindow, now = Date.now) {
+  let lastNoteAt = Number.NEGATIVE_INFINITY;
+  const noteThrottled = () => {
+    const currentTime = now();
+    if (currentTime - lastNoteAt < MIN_NOTE_INTERVAL_MS) return;
+    lastNoteAt = currentTime;
+    noteOpened();
+  };
+  const onVisibilityChange = () => {
+    if (page.visibilityState === "visible") noteThrottled();
+  };
+  page.addEventListener("visibilitychange", onVisibilityChange);
+  focusedWindow.addEventListener("focus", noteThrottled);
+  noteThrottled();
+  return () => {
+    page.removeEventListener("visibilitychange", onVisibilityChange);
+    focusedWindow.removeEventListener("focus", noteThrottled);
+  };
+}
+
 // src/editor/main.tsx
 var root = document.getElementById("root");
 function showMessage(title, detail) {
@@ -26344,7 +26366,7 @@ if (typeof orca?.document?.session !== "function") {
     merge: mergeDoc
   }).then((session2) => {
     connectDocSession(session2);
-    noteOpenedWorkspace();
+    watchWorkspaceNoteEvents(noteOpenedWorkspace, document, window);
     const colorScheme = document.documentElement.classList.contains("dark") ? "dark" : "light";
     setTheme(colorScheme);
     orca.on("theme", (event) => setTheme(event.colorScheme));

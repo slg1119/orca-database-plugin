@@ -85,6 +85,8 @@ async function openLastWorkspace(context: WorkerContext, signal: AbortSignal): P
     return
   }
 
+  await orca.host.call('workspace.open', { workspaceId: workspace.id }, { signal })
+
   try {
     await orca.host.call('editor.open', { workspaceId: workspace.id, path: stored.path }, { signal })
   } catch (error) {
@@ -98,15 +100,38 @@ async function openLastWorkspace(context: WorkerContext, signal: AbortSignal): P
 
 export function registerWorkspaceHandlers(context: WorkerContext): void {
   const { orca } = context
+  let cachedMatch: { fingerprint: string; record: LastWorkspace } | undefined
 
   orca.panels.handle('workspace.noteOpened', async (input, { signal }) => {
     const note = validateNoteOpenedInput(input)
-    const { workspaces } = await orca.host.call('workspace.list', {}, { signal })
-    const match = await findMatchingWorkspaceFile(workspaces, note.workspaceId, {
-      sha256: note.sha256,
-      size: note.size
-    })
-    if (match) await orca.storage.set(LAST_WORKSPACE_KEY, match)
+    const fingerprint = `${note.sha256.toLowerCase()}:${note.size}`
+    let match: LastWorkspace | null = null
+
+    if (cachedMatch?.fingerprint === fingerprint) {
+      const stored = await orca.storage.get(LAST_WORKSPACE_KEY)
+      if (isLastWorkspace(stored)
+        && stored.workspaceId === cachedMatch.record.workspaceId
+        && stored.path === cachedMatch.record.path
+        && stored.name === cachedMatch.record.name) {
+        match = { ...cachedMatch.record, at: Date.now() }
+        cachedMatch = { fingerprint, record: match }
+        await orca.storage.set(LAST_WORKSPACE_KEY, match)
+      } else {
+        cachedMatch = undefined
+      }
+    }
+
+    if (!match) {
+      const { workspaces } = await orca.host.call('workspace.list', {}, { signal })
+      match = await findMatchingWorkspaceFile(workspaces, note.workspaceId, {
+        sha256: note.sha256,
+        size: note.size
+      })
+      if (match) {
+        cachedMatch = { fingerprint, record: match }
+        await orca.storage.set(LAST_WORKSPACE_KEY, match)
+      }
+    }
 
     const last = match ?? await orca.storage.get(LAST_WORKSPACE_KEY)
     if (isLastWorkspace(last)) {
