@@ -7,9 +7,11 @@ import type { TabState } from '../store/tabs.ts'
 import { openTab } from '../store/tabs.ts'
 import { changeDriver, validateConnection } from './form-model.ts'
 import { SchemaFilter } from './SchemaFilter.tsx'
+import { sanitizeMongoUri } from '../../shared/nosql/mongodb-uri.ts'
 
 const drivers: { id: DriverId; label: string }[] = [
-  { id: 'postgres', label: 'PostgreSQL' }, { id: 'mysql', label: 'MySQL' }, { id: 'oracle', label: 'Oracle' }
+  { id: 'postgres', label: 'PostgreSQL' }, { id: 'mysql', label: 'MySQL' }, { id: 'oracle', label: 'Oracle' },
+  { id: 'redis', label: 'Redis' }, { id: 'mongodb', label: 'MongoDB' }
 ]
 const colors = ['red', 'orange', 'yellow', 'green', 'blue', 'purple'] as const
 
@@ -27,6 +29,7 @@ export function ConnectionForm(props: { tab: Extract<TabState, { kind: 'connecti
   const [clearPassword, setClearPassword] = useState(false)
   const [protection, setProtection] = useState<'os-keyring' | 'unavailable'>('os-keyring')
   const [schemas, setSchemas] = useState<SchemaInfo[]>([])
+  const [mongoUriDraft, setMongoUriDraft] = useState(conn.mongodb?.connectionString ?? '')
   const [testResult, setTestResult] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const errors = validateConnection(conn)
@@ -82,11 +85,18 @@ export function ConnectionForm(props: { tab: Extract<TabState, { kind: 'connecti
     setBusy(true)
     setTestResult(null)
     try {
+      await services.request('conn.saveLocal', { connId: conn.id, local, secrets: {} })
       if (password) await services.request('conn.setSessionPassword', { connId: conn.id, password, save: protection === 'os-keyring' })
-      const result = await services.withPassword(conn, () => services.request('conn.test', { conn }))
+      const result = await services.withPassword(conn, () => conn.driver === 'redis'
+        ? services.request('redis.test', { conn })
+        : conn.driver === 'mongodb'
+          ? services.request('mongo.test', { conn })
+          : services.request('conn.test', { conn }))
       setTestResult(`${result.serverVersion} · ${result.latencyMs} ms`)
-      const schemaResult = await services.withPassword(conn, () => services.request('meta.schemas', { conn }))
-      setSchemas(schemaResult.schemas)
+      if (conn.driver === 'postgres' || conn.driver === 'mysql' || conn.driver === 'oracle') {
+        const schemaResult = await services.withPassword(conn, () => services.request('meta.schemas', { conn }))
+        setSchemas(schemaResult.schemas)
+      } else setSchemas([])
       services.notify('Connection test succeeded')
     } catch (error) {
       setTestResult(error instanceof Error ? error.message : String(error))
@@ -117,10 +127,25 @@ export function ConnectionForm(props: { tab: Extract<TabState, { kind: 'connecti
           </select></label>
           <label>Host<input value={conn.host} disabled={disabled} onInput={event => updateShared({ host: value(event) })} />{errors.host && <small class="field-error">{errors.host}</small>}</label>
           <label>Port<input type="number" min="1" max="65535" value={conn.port} disabled={disabled} onInput={event => updateShared({ port: Number(value(event)) })} />{errors.port && <small class="field-error">{errors.port}</small>}</label>
-          <label>{conn.driver === 'oracle' ? 'Service name' : 'Database'}<input value={conn.database ?? ''} disabled={disabled} onInput={event => updateShared({ database: value(event) || undefined })} />{errors.database && <small class="field-error">{errors.database}</small>}</label>
+          {conn.driver !== 'redis' && <label>{conn.driver === 'oracle' ? 'Service name' : 'Database'}<input value={conn.database ?? ''} disabled={disabled} onInput={event => updateShared({ database: value(event) || undefined })} />{errors.database && <small class="field-error">{errors.database}</small>}</label>}
+          {conn.driver === 'redis' && <label>Redis database index<input type="number" min="0" max="15" value={conn.redis?.databaseIndex ?? 0} disabled={disabled} onInput={event => updateShared({ redis: { ...conn.redis, databaseIndex: Number(value(event)) } })} />{errors.database && <small class="field-error">{errors.database}</small>}</label>}
           {conn.driver === 'oracle' && <>
             <label>Connect string<input value={conn.connectString ?? ''} disabled={disabled} placeholder="host:port/service" onInput={event => updateShared({ connectString: value(event) || undefined })} /></label>
             <label class="check-label"><input type="checkbox" checked={Boolean(conn.oracle?.sid)} disabled={disabled} onChange={event => updateShared({ oracle: { ...conn.oracle, sid: checked(event) } })} /> Treat service as SID</label>
+          </>}
+          {conn.driver === 'mongodb' && <>
+            <label class="form-grid-wide">Connection string<input value={mongoUriDraft} disabled={disabled} placeholder="mongodb://host:27017/db or mongodb+srv://cluster.example/db" onInput={event => {
+              const raw = value(event)
+              setMongoUriDraft(raw)
+              if (!raw.trim()) { updateShared({ mongodb: { ...conn.mongodb, connectionString: undefined } }); return }
+              try {
+                const parsed = sanitizeMongoUri(raw)
+                updateShared({ mongodb: { ...conn.mongodb, connectionString: parsed.connectionString } })
+                if (parsed.username) updateLocal({ user: parsed.username })
+                if (parsed.password) setPassword(parsed.password)
+              } catch { /* Keep an invalid draft in the field without saving it to the workspace. */ }
+            }} />{errors.connectionString && <small class="field-error">{errors.connectionString}</small>}</label>
+            <label>Authentication source<input value={conn.mongodb?.authSource ?? ''} disabled={disabled} placeholder="admin" onInput={event => updateShared({ mongodb: { ...conn.mongodb, authSource: value(event) || undefined } })} /></label>
           </>}
           <label>Color<select value={conn.color ?? ''} disabled={disabled} onChange={event => updateShared({ color: (value(event) || null) as ConnectionConfig['color'] })}>
             <option value="">None</option>{colors.map(color => <option value={color} key={color}>{color}</option>)}
@@ -168,7 +193,7 @@ export function ConnectionForm(props: { tab: Extract<TabState, { kind: 'connecti
         </div>
       </section>
     </form>
-    {schemas.length > 0 && <SchemaFilter schemas={schemas} selected={conn.schemas} disabled={disabled} onChange={schemas => updateShared({ schemas })} />}
+    {schemas.length > 0 && (conn.driver === 'postgres' || conn.driver === 'mysql' || conn.driver === 'oracle') && <SchemaFilter schemas={schemas} selected={conn.schemas} disabled={disabled} onChange={schemas => updateShared({ schemas })} />}
     <p class="muted small">Shared settings are stored in this .orcadb file. Personal settings are stored locally.</p>
   </section>
 }

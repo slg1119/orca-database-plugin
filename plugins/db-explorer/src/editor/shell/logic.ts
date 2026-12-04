@@ -24,6 +24,10 @@ export type PaletteItem = {
   schema?: string
   name?: string
   objectKind?: 'table' | 'view' | 'matview'
+  database?: string
+  collection?: string
+  databaseIndex?: number
+  key?: string
   command?: 'new-console' | 'add-connection' | 'refresh' | 'toggle-inspector' | 'run' | 'close-tab'
 }
 
@@ -70,13 +74,19 @@ export function buildPaletteIndex(
           connId: node.connId, schema: node.schema, name: node.name, objectKind: node.objectKind,
         })
       }
+      if (node.kind === 'redis-key' && node.connId && node.key && node.databaseIndex !== undefined) {
+        items.push({ id: `key:${node.id}`, kind: 'table', label: node.key, detail: `${connections.find(conn => conn.id === node.connId)?.name ?? ''} · Redis DB ${node.databaseIndex}`, connId: node.connId, key: node.key, databaseIndex: node.databaseIndex })
+      }
+      if (node.kind === 'mongo-collection' && node.connId && node.database && node.mongoCollection) {
+        items.push({ id: `collection:${node.id}`, kind: 'table', label: node.mongoCollection, detail: `${connections.find(conn => conn.id === node.connId)?.name ?? ''} · ${node.database}`, connId: node.connId, database: node.database, collection: node.mongoCollection })
+      }
       visit(treeState[node.id]?.children ?? node.children ?? [])
     }
   }
   visit(roots)
 
   const commands: Array<[PaletteItem['command'], string, string]> = [
-    ['new-console', 'New console', 'Create a SQL console'],
+    ['new-console', 'New console', 'Create a database console'],
     ['add-connection', 'Add connection', 'Create a database connection'],
     ['refresh', 'Refresh', 'Reload the database explorer'],
     ['toggle-inspector', 'Toggle inspector', 'Show or hide the inspector'],
@@ -173,7 +183,7 @@ export type StatusBarContent = {
   result: string | null
 }
 
-const driverLabels: Record<DriverId, string> = { postgres: 'PostgreSQL', mysql: 'MySQL', oracle: 'Oracle' }
+const driverLabels: Record<DriverId, string> = { postgres: 'PostgreSQL', mysql: 'MySQL', oracle: 'Oracle', redis: 'Redis', mongodb: 'MongoDB' }
 
 export function statusBarContent(input: StatusBarInput): StatusBarContent {
   const connection = input.connectionName

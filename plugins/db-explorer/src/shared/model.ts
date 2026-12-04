@@ -1,11 +1,12 @@
 // Data shapes shared by the editor frame and the worker. Pure types: no DOM, no Node.
 // Spec: docs/superpowers/specs/2026-12-04-db-explorer-design.md §5, §6.1
 
-export type DriverId = 'postgres' | 'mysql' | 'oracle'
+export type DriverId = 'postgres' | 'mysql' | 'oracle' | 'redis' | 'mongodb'
+export type SqlDriverId = Extract<DriverId, 'postgres' | 'mysql' | 'oracle'>
 export type TlsMode = 'disable' | 'require' | 'verify-ca' | 'verify-full'
 export type ConnectionColor = 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'purple'
 
-export const DEFAULT_PORTS: Record<DriverId, number> = { postgres: 5432, mysql: 3306, oracle: 1521 }
+export const DEFAULT_PORTS: Record<DriverId, number> = { postgres: 5432, mysql: 3306, oracle: 1521, redis: 6379, mongodb: 27017 }
 
 /** One connection as stored in the shared `.orcadb` file. Never holds a user name or password. */
 export type ConnectionConfig = {
@@ -14,9 +15,9 @@ export type ConnectionConfig = {
   driver: DriverId
   host: string
   port: number
-  /** PG: database name. MySQL: default database (absent: list every database). Oracle: service name. */
+  /** SQL database name or MongoDB default database. */
   database?: string
-  /** Oracle only: an EZConnect or TNS string that replaces host/port/database. */
+  /** Oracle connect string. MongoDB uses `mongodb.connectionString`. */
   connectString?: string
   oracle?: { sid?: boolean }
   color?: ConnectionColor | null
@@ -25,6 +26,10 @@ export type ConnectionConfig = {
   ssh?: { host: string; port: number }
   /** Schemas shown in the tree; absent: every non-system schema. */
   schemas?: string[]
+  /** Redis logical database selected by default. The explorer can also browse other populated databases. */
+  redis?: { databaseIndex?: number }
+  /** MongoDB settings. Credentials are kept in local settings and secrets, never here. */
+  mongodb?: { connectionString?: string; authSource?: string }
   /** Unknown keys are kept on round trip. */
   [extra: string]: unknown
 }

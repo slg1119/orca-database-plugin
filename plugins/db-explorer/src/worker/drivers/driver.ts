@@ -13,7 +13,7 @@ import type {
   TlsMode
 } from '../../shared/model.ts'
 
-export type SqlDialect = DriverId
+export type SqlDialect = Extract<DriverId, 'postgres' | 'mysql' | 'oracle'>
 
 /** Where and how to connect, after credentials and the SSH tunnel are resolved. */
 export type ResolvedTarget = {
@@ -32,6 +32,8 @@ export type ResolvedTarget = {
     mode: TlsMode
     /** PEM text read from the user's CA file, when they set one. */
     ca?: string
+    /** The local CA path, used by clients that read certificates themselves. */
+    caFile?: string
     /** Oracle only: folder holding `ewallet.pem`. */
     walletDir?: string
   }
@@ -99,7 +101,7 @@ export interface Introspector {
 }
 
 export interface Driver {
-  readonly id: DriverId
+  readonly id: SqlDialect
   readonly dialect: SqlDialect
   readonly defaultPort: number
   open(target: ResolvedTarget): Promise<Session>

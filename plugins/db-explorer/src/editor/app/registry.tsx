@@ -7,9 +7,12 @@ import { setGridInspectorSelection } from '../shell/state.ts'
 import type { GridInspectorSelection } from '../shell/state.ts'
 import { ConnectionForm } from '../connection/ConnectionForm.tsx'
 import { ConsoleTab } from '../console/ConsoleTab.tsx'
+import { NoSqlConsoleTab } from '../console/NoSqlConsoleTab.tsx'
 import { DDLTab } from '../ddl/DDLTab.tsx'
 import { ResultGrid } from '../grid/ResultGrid.tsx'
 import { TableTab } from '../table/TableTab.tsx'
+import { MongoCollectionTab } from '../table/MongoCollectionTab.tsx'
+import { RedisKeyTab } from '../table/RedisKeyTab.tsx'
 
 export type TabView = (props: { tab: TabState; conn: ConnectionConfig; services: EditorServices; isActive: boolean }) => JSX.Element
 
@@ -54,9 +57,39 @@ function TableView(props: { tab: TabState; conn: ConnectionConfig; services: Edi
     : <PendingTab tab={props.tab} />
 }
 
+function NoSqlConsoleView(props: { tab: TabState; conn: ConnectionConfig; services: EditorServices; isActive: boolean }): JSX.Element {
+  const onSelectionChange = useCallback((selection: Omit<GridInspectorSelection, 'tabId'>) => {
+    setGridInspectorSelection(props.isActive ? { ...selection, tabId: props.tab.id } : null)
+  }, [props.tab.id, props.isActive])
+  return props.tab.kind === 'nosql-console'
+    ? <NoSqlConsoleTab tabId={props.tab.id} consoleId={props.tab.consoleId} conn={props.conn} isActive={props.isActive} services={props.services} onSelectionChange={onSelectionChange} />
+    : <PendingTab tab={props.tab} />
+}
+
+function RedisKeyView(props: { tab: TabState; conn: ConnectionConfig; services: EditorServices; isActive: boolean }): JSX.Element {
+  const onSelectionChange = useCallback((selection: Omit<GridInspectorSelection, 'tabId'>) => {
+    setGridInspectorSelection(props.isActive ? { ...selection, tabId: props.tab.id } : null)
+  }, [props.tab.id, props.isActive])
+  return props.tab.kind === 'redis-key'
+    ? <RedisKeyTab tabId={props.tab.id} databaseIndex={props.tab.databaseIndex} redisKey={props.tab.key} conn={props.conn} services={props.services} isActive={props.isActive} onSelectionChange={onSelectionChange} />
+    : <PendingTab tab={props.tab} />
+}
+
+function MongoCollectionView(props: { tab: TabState; conn: ConnectionConfig; services: EditorServices; isActive: boolean }): JSX.Element {
+  const onSelectionChange = useCallback((selection: Omit<GridInspectorSelection, 'tabId'>) => {
+    setGridInspectorSelection(props.isActive ? { ...selection, tabId: props.tab.id } : null)
+  }, [props.tab.id, props.isActive])
+  return props.tab.kind === 'mongo-collection'
+    ? <MongoCollectionTab tabId={props.tab.id} database={props.tab.database} collection={props.tab.collection} conn={props.conn} services={props.services} isActive={props.isActive} onSelectionChange={onSelectionChange} />
+    : <PendingTab tab={props.tab} />
+}
+
 export const tabViews: Partial<Record<TabState['kind'], TabView>> = {
   console: ConsoleView,
+  'nosql-console': NoSqlConsoleView,
   table: TableView,
+  'redis-key': RedisKeyView,
+  'mongo-collection': MongoCollectionView,
   ddl: DdlView,
   connection: ConnectionView
 }

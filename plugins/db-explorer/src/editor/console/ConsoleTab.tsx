@@ -104,7 +104,7 @@ export function ConsoleTab(props: {
   readyRef.current = ready
   sqlRef.current = sqlText
 
-  const dialect: Dialect = conn.driver === 'oracle' ? 'oracle' : conn.driver
+  const dialect: Dialect = conn.driver === 'oracle' ? 'oracle' : conn.driver as Dialect
   const rowsResults = useMemo(() => {
     if (!jobState) return []
     return jobState.statements

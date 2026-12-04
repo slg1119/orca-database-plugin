@@ -3,13 +3,23 @@ import type { ConnectionConfig, DriverId } from '../../shared/model.ts'
 export type TreeNode = {
   id: string
   label: string
-  kind: 'connection' | 'schema' | 'group' | 'object' | 'detail'
+  kind: 'connection' | 'schema' | 'group' | 'object' | 'detail' | 'redis-database' | 'redis-folder' | 'redis-key' | 'mongo-database' | 'mongo-collection' | 'mongo-indexes' | 'mongo-index' | 'load-more'
   connId?: string
   schema?: string
   name?: string
   objectKind?: 'table' | 'view' | 'matview'
   collection?: 'tables' | 'views' | 'matviews' | 'columns' | 'indexes' | 'foreignKeys'
   detailKind?: 'column' | 'index' | 'foreign-key'
+  databaseIndex?: number
+  database?: string
+  key?: string
+  keyType?: string
+  ttl?: number
+  cursor?: string
+  keyPattern?: string
+  parentDatabaseNodeId?: string
+  mongoCollection?: string
+  collectionKind?: 'collection' | 'view'
   columnType?: string
   isPrimaryKey?: boolean
   isForeignKey?: boolean
