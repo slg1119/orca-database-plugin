@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { build } from 'esbuild'
+import { workerOptions } from '../../../build.mjs'
 
 const pluginRoot = fileURLToPath(new URL('../../../', import.meta.url))
 
@@ -49,4 +51,23 @@ test('worker registers app.ping and responds without installed dependencies', (t
     timeout: 10_000
   })
   assert.deepEqual(JSON.parse(answer), { ok: true, version: '0.1.0' })
+})
+
+test('worker options emit an independently loadable dynamic-import chunk', async (t) => {
+  const root = temporaryDirectory(t)
+  writeFileSync(join(root, 'entry.ts'), "export async function load() { return (await import('./lazy.ts')).value }")
+  writeFileSync(join(root, 'lazy.ts'), "export const value = 'lazy chunk'")
+  await build({ ...workerOptions(root), entryPoints: ['entry.ts'] })
+
+  const chunks = readdirSync(join(root, 'dist/chunks'))
+  assert.equal(chunks.length, 1)
+  assert.match(chunks[0]!, /^lazy-[A-Z0-9]+\.mjs$/)
+  const banner = "import { createRequire as __cr } from 'node:module'; import { fileURLToPath as __fu } from 'node:url'; import { dirname as __dn } from 'node:path'; const require = __cr(import.meta.url); const __filename = __fu(import.meta.url); const __dirname = __dn(__filename);"
+  for (const file of ['worker.mjs', `chunks/${chunks[0]}`]) {
+    assert.ok(readFileSync(join(root, 'dist', file), 'utf8').startsWith(banner))
+  }
+  const answer = execFileSync(process.execPath, ['--input-type=module', '-e',
+    "import { load } from './dist/worker.mjs'; console.log(await load())"
+  ], { cwd: root, encoding: 'utf8', timeout: 10_000 })
+  assert.equal(answer.trim(), 'lazy chunk')
 })
