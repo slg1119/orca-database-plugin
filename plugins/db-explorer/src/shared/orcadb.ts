@@ -6,6 +6,7 @@ export type ParseResult = { ok: true; doc: OrcadbDoc } | { ok: false; error: str
 const connectionKeys = ['id', 'name', 'driver', 'host', 'port', 'database', 'oracle', 'connectString',
   'color', 'readOnly', 'tls', 'ssh', 'schemas']
 const docKeys = ['format', 'connections']
+const credentialKeys = new Set(['password', 'passwd', 'pwd', 'passphrase', 'secret', 'token', 'privatekey'])
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -49,12 +50,19 @@ function orderKeys(value: Record<string, unknown>, keys: readonly string[]): Rec
   ])
 }
 
+function withoutCredentialKeys(value: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(value).filter(([key]) => !credentialKeys.has(key.toLowerCase())))
+}
+
 export function serializeOrcadb(doc: OrcadbDoc): string {
   const connections = doc.connections.map(connection => {
-    const ordered = orderKeys(connection, connectionKeys)
+    const ordered = orderKeys(withoutCredentialKeys(connection), connectionKeys)
     for (const [key, keys] of [['oracle', ['sid']], ['tls', ['mode']], ['ssh', ['host', 'port']]] as const) {
       const nested = ordered[key]
-      if (isObject(nested)) ordered[key] = orderKeys(nested, keys)
+      if (isObject(nested)) {
+        const safe = key === 'tls' || key === 'ssh' ? withoutCredentialKeys(nested) : nested
+        ordered[key] = orderKeys(safe, keys)
+      }
     }
     return ordered
   })

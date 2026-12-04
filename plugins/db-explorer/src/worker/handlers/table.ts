@@ -1,4 +1,4 @@
-import type { ColumnFilter, TableFilter, TableSort } from '../../shared/model.ts'
+import type { Cell, ColumnFilter, TableFilter, TableSort } from '../../shared/model.ts'
 import { fullValue, toCell } from '../../shared/format.ts'
 import { parseColumnFilter } from '../../shared/filters.ts'
 import { appError, LIMITS } from '../../shared/protocol.ts'
@@ -76,10 +76,26 @@ export function registerTableHandlers(context: WorkerContext): void {
       const page = driver.pageSql({ ...query, offset: input.offset, limit: limit + 1 })
       const outcome = await session.execute(page.sql, { maxRows: limit + 1, params: page.params })
       if (outcome.kind !== 'rows') throw appError('driver', 'Table page query did not return rows')
+      const columns = columnsOnly(detail.columns)
+      const sourceRows = outcome.rows.slice(0, limit)
+      const rows: Cell[][] = []
+      const sourceHasMore = outcome.rows.length > limit || outcome.truncated
+      let hasMore = sourceHasMore
+      for (const [index, row] of sourceRows.entries()) {
+        rows.push(row.map(toCell))
+        const candidateHasMore = sourceHasMore || index < sourceRows.length - 1
+        const bytes = Buffer.byteLength(JSON.stringify({ columns, rows, hasMore: candidateHasMore }))
+        if (bytes > LIMITS.answerBudgetBytes && rows.length > 1) {
+          rows.pop()
+          hasMore = true
+          break
+        }
+        hasMore = candidateHasMore
+      }
       return {
-        columns: columnsOnly(detail.columns),
-        rows: outcome.rows.slice(0, limit).map(row => row.map(toCell)),
-        hasMore: outcome.rows.length > limit || outcome.truncated
+        columns,
+        rows,
+        hasMore
       }
     })
   })

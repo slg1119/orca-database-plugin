@@ -14,6 +14,29 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+export function sanitizeLocalOverrides(value: unknown): LocalOverrides {
+  if (!isRecord(value)) return {}
+  const local: LocalOverrides = {}
+  if (typeof value.user === 'string') local.user = value.user
+
+  if (isRecord(value.tls)) {
+    const tls: NonNullable<LocalOverrides['tls']> = {}
+    if (typeof value.tls.caFile === 'string' || value.tls.caFile === null) tls.caFile = value.tls.caFile
+    if (typeof value.tls.walletDir === 'string' || value.tls.walletDir === null) tls.walletDir = value.tls.walletDir
+    if (Object.keys(tls).length) local.tls = tls
+  }
+
+  if (isRecord(value.ssh)) {
+    const ssh: NonNullable<LocalOverrides['ssh']> = {}
+    if (typeof value.ssh.user === 'string') ssh.user = value.ssh.user
+    if (value.ssh.auth === 'agent' || value.ssh.auth === 'key' || value.ssh.auth === 'password') ssh.auth = value.ssh.auth
+    if (typeof value.ssh.keyFile === 'string' || value.ssh.keyFile === null) ssh.keyFile = value.ssh.keyFile
+    if (Object.keys(ssh).length) local.ssh = ssh
+  }
+
+  return local
+}
+
 export type CredentialStore = ReturnType<typeof createCredentials>
 
 export function createCredentials(orca: OrcaWorkerApi) {
@@ -60,8 +83,8 @@ export function createCredentials(orca: OrcaWorkerApi) {
     return isRecord(value) ? value as LocalOverrides : {}
   }
 
-  async function saveLocal(connId: string, local: LocalOverrides, secrets: SecretInput = {}): Promise<void> {
-    await orca.storage.set(`conn:${connId}:local`, local)
+  async function saveLocal(connId: string, local: unknown, secrets: SecretInput = {}): Promise<void> {
+    await orca.storage.set(`conn:${connId}:local`, sanitizeLocalOverrides(local))
     const values: Partial<Record<SecretName, string | null | undefined>> = {
       password: secrets.password,
       'ssh-password': secrets.sshPassword,

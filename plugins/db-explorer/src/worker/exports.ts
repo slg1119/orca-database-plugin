@@ -97,41 +97,76 @@ function formatter(columns: Column[], options: ExportOptions): Formatter {
   }
 }
 
-export function buildExport(columns: Column[], rows: Iterable<RawValue[]>, options: ExportOptions): {
-  text: string; rows: number; truncated: boolean
+export type ExportBuild = { text: string; rows: number; truncated: boolean }
+
+function exportBuilder(columns: Column[], options: ExportOptions): {
+  append(row: RawValue[]): boolean
+  finish(): ExportBuild
 } {
   const maxRows = options.maxRows ?? LIMITS.exportMaxRows
   const maxBytes = options.maxBytes ?? LIMITS.exportMaxBytes
   const format = formatter(columns, options)
-  if (Buffer.byteLength(format.empty) > maxBytes) return { text: '', rows: 0, truncated: true }
-
+  const tooLargeEmpty = Buffer.byteLength(format.empty) > maxBytes
   const parts = [format.header]
   let bytes = Buffer.byteLength(format.header) + Buffer.byteLength(format.footer)
   let count = 0
-  let truncated = false
-  for (const row of rows) {
-    // This lower bound avoids constructing enormous hex/escaped strings that cannot fit.
-    let minimumBytes = 0
-    for (const value of row) {
-      if (typeof value === 'string') minimumBytes += value.length
-      else if (value instanceof Uint8Array) minimumBytes += value.length * 2
+  let truncated = tooLargeEmpty
+  let stopped = tooLargeEmpty
+
+  return {
+    append(row) {
+      if (stopped) return false
+      if (count >= maxRows) {
+        truncated = true
+        stopped = true
+        return false
+      }
+      // This lower bound avoids constructing enormous hex/escaped strings that cannot fit.
+      let minimumBytes = 0
+      for (const value of row) {
+        if (typeof value === 'string') minimumBytes += value.length
+        else if (value instanceof Uint8Array) minimumBytes += value.length * 2
+      }
+      if (bytes + minimumBytes > maxBytes) {
+        truncated = true
+        stopped = true
+        return false
+      }
+      const text = format.row(row, count)
+      const size = Buffer.byteLength(text)
+      if (bytes + size > maxBytes) {
+        truncated = true
+        stopped = true
+        return false
+      }
+      parts.push(text)
+      bytes += size
+      count++
+      return true
+    },
+    finish() {
+      const text = tooLargeEmpty ? '' : count ? parts.join('') + format.footer : format.empty
+      return { text, rows: count, truncated }
     }
-    if (count >= maxRows || bytes + minimumBytes > maxBytes) {
-      truncated = true
-      break
-    }
-    const text = format.row(row, count)
-    const size = Buffer.byteLength(text)
-    if (bytes + size > maxBytes) {
-      truncated = true
-      break
-    }
-    parts.push(text)
-    bytes += size
-    count++
   }
-  const text = count ? parts.join('') + format.footer : format.empty
-  return { text, rows: count, truncated }
+}
+
+export function buildExport(columns: Column[], rows: Iterable<RawValue[]>, options: ExportOptions): ExportBuild {
+  const builder = exportBuilder(columns, options)
+  for (const row of rows) {
+    if (!builder.append(row)) break
+  }
+  return builder.finish()
+}
+
+export async function buildExportAsync(
+  columns: Column[], rows: AsyncIterable<RawValue[]>, options: ExportOptions
+): Promise<ExportBuild> {
+  const builder = exportBuilder(columns, options)
+  for await (const row of rows) {
+    if (!builder.append(row)) break
+  }
+  return builder.finish()
 }
 
 function characterBytes(point: number, jsonEncoded: boolean): number {
@@ -172,28 +207,63 @@ export function chunkText(text: string, maxChunkBytes: number = LIMITS.answerBud
   return splitText(text, maxChunkBytes, false)
 }
 
+export type ExportClock = {
+  setTimeout(callback: () => void, delayMs: number): unknown
+  clearTimeout(handle: unknown): void
+}
+
+type StoredExport = { chunks: string[]; fetched: Set<number>; timer: unknown }
+
+const exportClock: ExportClock = {
+  setTimeout(callback, delayMs) {
+    const timer = globalThis.setTimeout(callback, delayMs)
+    ;(timer as { unref?: () => void }).unref?.()
+    return timer
+  },
+  clearTimeout(handle) {
+    globalThis.clearTimeout(handle as ReturnType<typeof globalThis.setTimeout>)
+  }
+}
+
 export class ExportStore {
-  private readonly exports = new Map<string, string[]>()
+  private readonly exports = new Map<string, StoredExport>()
   private nextId = 1
+  private readonly clock: ExportClock
+
+  constructor(options: { clock?: ExportClock } = {}) {
+    this.clock = options.clock ?? exportClock
+  }
 
   put(text: string, _info: { rows: number; truncated: boolean }): { exportId: string; bytes: number; chunks: number } {
     const exportId = `e-${this.nextId++}`
     // Orca transports the chunk as a JSON object, including string escapes.
     const responseOverhead = Buffer.byteLength(JSON.stringify({ data: '' }))
     const chunks = splitText(text, LIMITS.answerBudgetBytes - responseOverhead, true)
-    this.exports.set(exportId, chunks)
+    if (chunks.length) {
+      while (this.exports.size >= 3) {
+        const oldest = this.exports.keys().next().value
+        if (oldest === undefined) break
+        this.drop(oldest)
+      }
+      const timer = this.clock.setTimeout(() => this.exports.delete(exportId), 10 * 60_000)
+      this.exports.set(exportId, { chunks, fetched: new Set(), timer })
+    }
     return { exportId, bytes: Buffer.byteLength(text), chunks: chunks.length }
   }
 
   chunk(exportId: string, index: number): string {
-    const chunks = this.exports.get(exportId)
-    if (!chunks) throw appError('stale', `Export ${exportId} is no longer available`)
-    const chunk = Number.isInteger(index) && index >= 0 ? chunks[index] : undefined
+    const stored = this.exports.get(exportId)
+    if (!stored) throw appError('stale', `Export ${exportId} is no longer available`)
+    const chunk = Number.isInteger(index) && index >= 0 ? stored.chunks[index] : undefined
     if (chunk === undefined) throw appError('invalid', 'Export chunk index is out of range')
+    stored.fetched.add(index)
+    if (stored.fetched.size === stored.chunks.length) this.drop(exportId)
     return chunk
   }
 
   drop(exportId: string): void {
+    const stored = this.exports.get(exportId)
+    if (stored) this.clock.clearTimeout(stored.timer)
     this.exports.delete(exportId)
   }
 }

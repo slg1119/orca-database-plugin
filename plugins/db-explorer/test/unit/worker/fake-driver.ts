@@ -1,4 +1,4 @@
-import type { Column, ConnectionConfig, RawValue } from '../../../src/shared/model.ts'
+import type { Column, CompletionSchema, ConnectionConfig, RawValue } from '../../../src/shared/model.ts'
 import type {
   Driver,
   DriverErrorInfo,
@@ -16,6 +16,9 @@ export type FakeDriverOptions = {
   estimate?: number | null
   rowsBySql?: Record<string, RawValue[][]>
   tableRows?: RawValue[][]
+  tableRowCount?: number
+  tableRowFactory?: (index: number) => RawValue[]
+  completion?: CompletionSchema
   blockSql?: string
 }
 
@@ -37,7 +40,7 @@ export class FakeDriver implements Driver {
       indexes: [], foreignKeys: []
     }),
     ddl: async () => 'CREATE TABLE users (id int, label text)',
-    completion: async () => ({ public: { users: ['id', 'label'] } }),
+    completion: async () => this.options.completion ?? ({ public: { users: ['id', 'label'] } }),
     estimatedCount: async () => this.options.estimate ?? null
   }
   options: FakeDriverOptions = {}
@@ -114,7 +117,12 @@ export class FakeSession implements Session {
     if (sql === 'TABLE_PAGE') {
       const query = this.driver.pageQueries.at(-1)!
       const rows = this.driver.options.tableRows ?? [[1, 'one'], [2, 'two']]
-      return { kind: 'rows', columns: this.driver.columns, rows: rows.slice(query.offset, query.offset + query.limit), truncated: false }
+      const rowCount = this.driver.options.tableRowCount ?? rows.length
+      const pageRows = this.driver.options.tableRowFactory
+        ? Array.from({ length: Math.max(0, Math.min(query.limit, rowCount - query.offset)) }, (_, index) =>
+          this.driver.options.tableRowFactory!(query.offset + index))
+        : rows.slice(query.offset, query.offset + query.limit)
+      return { kind: 'rows', columns: this.driver.columns, rows: pageRows, truncated: false }
     }
     if (sql === 'CURRENT_SCHEMA') return { kind: 'rows', columns: [{ name: 'schema', type: 'text' }], rows: [[this.driver.currentSchema]], truncated: false }
     if (sql.startsWith('SET_SCHEMA ')) {

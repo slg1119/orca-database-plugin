@@ -3,7 +3,8 @@ import { test } from 'node:test'
 import { mockHost, mountWorker } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { ConnectionConfig } from '../../../src/shared/model.ts'
-import { parseAppError } from '../../../src/shared/protocol.ts'
+import type { JobState } from '../../../src/shared/protocol.ts'
+import { LIMITS, parseAppError } from '../../../src/shared/protocol.ts'
 import { createCredentials } from '../../../src/worker/credentials.ts'
 import { registerDriverForTests } from '../../../src/worker/drivers/index.ts'
 import type { SessionClock } from '../../../src/worker/sessions.ts'
@@ -46,6 +47,43 @@ test('query start posts full job updates to the requesting panel and status retu
     assert.ok(updates.length >= 2)
     assert.ok(updates.every(post => typeof post.panel === 'string' && post.panel.length > 0))
     assert.equal((await mounted.request('app.ping')).ok, true)
+  } finally {
+    await finish(mounted)
+  }
+})
+
+test('query jobs reject scripts above 500 statements before execution', async () => {
+  const mounted = await mount()
+  const sql = Array.from({ length: 501 }, () => 'SELECT 1').join(';')
+  try {
+    await assert.rejects(
+      mounted.request('query.start', {
+        conn: fakeConnection, consoleId: 'too-many', sql, maxRows: 100, confirmed: true
+      }),
+      error => {
+        const parsed = parseAppError(error)
+        assert.equal(parsed.code, 'invalid')
+        assert.match(parsed.message, /Scripts are limited to 500 statements/)
+        return true
+      }
+    )
+    assert.deepEqual(driver.calls, [])
+  } finally {
+    await finish(mounted)
+  }
+})
+
+test('statement SQL previews sent in job states are capped at 200 characters', async () => {
+  const mounted = await mount()
+  try {
+    const sql = `SELECT ${'x'.repeat(250)}`
+    const { jobId } = await mounted.request('query.start', {
+      conn: fakeConnection, consoleId: 'preview', sql, maxRows: 100, confirmed: true
+    })
+    const state = await waitForJob(mounted, jobId)
+    assert.equal(state.statements[0]?.sql.length, 200)
+    const updates = mounted.posts.filter(post => post.event === 'query.update')
+    assert.ok(updates.every(post => (post.payload as JobState).statements.every(statement => statement.sql.length <= 200)))
   } finally {
     await finish(mounted)
   }
@@ -174,6 +212,47 @@ test('table paging maps sort and filters by column name, and count falls back to
   }
 })
 
+test('table pages stay within the bridge budget and report rows cut for size', async () => {
+  const mounted = await mount()
+  const columns = Array.from({ length: 200 }, (_, index) => ({ name: `wide_${index}`, type: 'text' }))
+  driver.columns.splice(0, driver.columns.length, ...columns)
+  driver.setOptions({ tableRows: Array.from({ length: 10 }, () => columns.map(() => 'x'.repeat(1_100))) })
+  try {
+    const page = await mounted.request('table.page', {
+      conn: fakeConnection, schema: 'public', table: 'wide', offset: 0, limit: 10
+    })
+    assert.ok(Buffer.byteLength(JSON.stringify(page)) <= LIMITS.answerBudgetBytes)
+    assert.ok(page.rows.length >= 1)
+    assert.ok(page.rows.length < 10)
+    assert.equal(page.hasMore, true)
+  } finally {
+    await finish(mounted)
+  }
+})
+
+test('metadata completion stops before a whole table would exceed the bridge budget', async () => {
+  const mounted = await mount()
+  const columnNames = Array.from({ length: 20 }, (_, index) => `column_${index}_${'x'.repeat(450)}`)
+  const completion = Object.fromEntries(Array.from({ length: 120 }, (_, index) => [
+    `table_${String(index).padStart(3, '0')}`,
+    columnNames
+  ]))
+  driver.setOptions({ completion: { public: completion } })
+  try {
+    const answer = await mounted.request('meta.completion', { conn: fakeConnection })
+    assert.ok(Buffer.byteLength(JSON.stringify(answer)) <= LIMITS.answerBudgetBytes)
+    const tables = answer.schemas.public ?? {}
+    const names = Object.keys(tables)
+    assert.ok(names.length > 0)
+    assert.ok(names.length < Object.keys(completion).length)
+    assert.deepEqual(names, Object.keys(completion).slice(0, names.length))
+    assert.deepEqual(tables[names.at(-1)!], columnNames)
+    assert.equal(Object.hasOwn(answer, 'truncated'), false)
+  } finally {
+    await finish(mounted)
+  }
+})
+
 test('result exports are available in bounded chunks', async () => {
   const mounted = await mount()
   driver.setOptions({ rowsBySql: { EXPORT: Array.from({ length: 120 }, (_, index) => [index, 'x'.repeat(10_000)]) } })
@@ -195,6 +274,30 @@ test('result exports are available in bounded chunks', async () => {
     assert.equal(Buffer.byteLength(content), started.bytes)
     assert.match(content, /label/)
     assert.match(content, /x{1000}/)
+  } finally {
+    await finish(mounted)
+  }
+})
+
+test('table exports stop paging when the output budget is reached', async () => {
+  const mounted = await mount()
+  driver.setOptions({
+    tableRowCount: 100_000,
+    tableRowFactory: index => [index, 'x'.repeat(1_500)]
+  })
+  try {
+    const started = await mounted.request('export.start', {
+      source: { conn: fakeConnection, schema: 'public', table: 'users' },
+      format: 'csv',
+      sort: [{ column: 'label', dir: 'desc' }],
+      filter: { columns: { label: '>0' } }
+    })
+    assert.equal(started.truncated, true)
+    assert.ok(started.rows < 100_000)
+    assert.ok(driver.pageQueries.length < 100)
+    assert.ok(driver.pageQueries.every(query => query.limit <= 1_000))
+    assert.deepEqual(driver.pageQueries[0]?.sort, [{ column: 'label', dir: 'desc' }])
+    assert.deepEqual(driver.pageQueries[0]?.filters, [{ column: 'label', filter: { op: 'gt', value: '0' } }])
   } finally {
     await finish(mounted)
   }
