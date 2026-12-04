@@ -86,6 +86,7 @@ const classifications: ClassificationCase[] = [
   ['oracle', 'BEGIN NULL; END;', 'unknown'],
   ['oracle', 'DECLARE x NUMBER; BEGIN NULL; END;', 'unknown'],
   ['oracle', 'ALTER SESSION SET CURRENT_SCHEMA = u', 'session'],
+  ['oracle', 'EXPLAIN PLAN FOR SELECT * FROM t', 'write'],
   ['oracle', "WITH c AS (SELECT q'[UPDATE DELETE;]' FROM dual) SELECT * FROM c", 'read'],
   ['oracle', 'SELECT * FROM t FOR UPDATE', 'write'],
   ['oracle', 'EXEC p', 'write'],
