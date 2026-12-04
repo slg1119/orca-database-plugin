@@ -19,7 +19,10 @@ export type WorkerContext = {
 export function requireConn(value: unknown): ConnectionConfig {
   if (!value || typeof value !== 'object') throw Object.assign(new Error('[invalid] Connection is required'), { code: 'action_failed' })
   const conn = value as ConnectionConfig
-  if (!conn.id || !conn.name || !['postgres', 'mysql', 'oracle'].includes(conn.driver) || !conn.host || !Number.isInteger(conn.port)) {
+  if (!conn.id || !conn.name || !['postgres', 'mysql', 'oracle', 'sqlite'].includes(conn.driver)
+    || (conn.driver === 'sqlite'
+      ? typeof conn.file !== 'string' || !conn.file.trim()
+      : !conn.host || !Number.isInteger(conn.port))) {
     throw Object.assign(new Error('[invalid] Connection settings are incomplete'), { code: 'action_failed' })
   }
   return conn

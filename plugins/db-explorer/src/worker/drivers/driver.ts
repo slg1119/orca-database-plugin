@@ -22,6 +22,8 @@ export type ResolvedTarget = {
   port: number
   /** The database host as configured; TLS checks the certificate against this name. */
   originalHost: string
+  /** Local SQLite file path; `host`, `port` and `originalHost` are unused for SQLite. */
+  filePath?: string
   database?: string
   /** Oracle only: replaces host/port/database. */
   connectString?: string

@@ -1,6 +1,6 @@
 import type * as preact from 'preact'
 import { useEffect, useRef } from 'preact/hooks'
-import { sql, MySQL, PLSQL, PostgreSQL, type SQLNamespace } from '@codemirror/lang-sql'
+import { sql, MySQL, PLSQL, PostgreSQL, SQLite, type SQLNamespace } from '@codemirror/lang-sql'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { HighlightStyle, bracketMatching, syntaxHighlighting } from '@codemirror/language'
 import { search, searchKeymap } from '@codemirror/search'
@@ -124,7 +124,7 @@ export function SqlEditor(props: SqlEditorProps): null {
 }
 
 function languageExtension(dialect: Dialect, schema: string | null, completion: CompletionSchema) {
-  const cmDialect = dialect === 'mysql' ? MySQL : dialect === 'oracle' ? PLSQL : PostgreSQL
+  const cmDialect = dialect === 'mysql' ? MySQL : dialect === 'oracle' ? PLSQL : dialect === 'sqlite' ? SQLite : PostgreSQL
   return sql({
     dialect: cmDialect,
     schema: completion as SQLNamespace,

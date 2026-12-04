@@ -3,7 +3,7 @@ import type { ConnectionConfig } from './model.ts'
 export type OrcadbDoc = { format: 1; connections: ConnectionConfig[]; [extra: string]: unknown }
 export type ParseResult = { ok: true; doc: OrcadbDoc } | { ok: false; error: string }
 
-const connectionKeys = ['id', 'name', 'driver', 'host', 'port', 'database', 'oracle', 'connectString',
+const connectionKeys = ['id', 'name', 'driver', 'file', 'host', 'port', 'database', 'oracle', 'connectString',
   'color', 'readOnly', 'tls', 'ssh', 'schemas']
 const docKeys = ['format', 'connections']
 const credentialKeys = new Set(['password', 'passwd', 'pwd', 'passphrase', 'secret', 'token', 'privatekey'])
@@ -32,13 +32,18 @@ export function parseOrcadb(text: string): ParseResult {
   for (const [index, connection] of value.connections.entries()) {
     const path = `connections[${index}]`
     if (!isObject(connection)) return fail(`${path} must be an object`)
-    for (const key of ['id', 'name', 'host']) {
+    for (const key of ['id', 'name']) {
       if (typeof connection[key] !== 'string') return fail(`${path}.${key} must be a string`)
     }
-    if (connection.driver !== 'postgres' && connection.driver !== 'mysql' && connection.driver !== 'oracle') {
-      return fail(`${path}.driver must be postgres, mysql or oracle`)
+    if (connection.driver !== 'postgres' && connection.driver !== 'mysql' && connection.driver !== 'oracle' && connection.driver !== 'sqlite') {
+      return fail(`${path}.driver must be postgres, mysql, oracle or sqlite`)
     }
-    if (!Number.isInteger(connection.port)) return fail(`${path}.port must be an integer`)
+    if (connection.driver === 'sqlite') {
+      if (typeof connection.file !== 'string' || !connection.file.trim()) return fail(`${path}.file must be a non-empty string`)
+    } else {
+      if (typeof connection.host !== 'string') return fail(`${path}.host must be a string`)
+      if (!Number.isInteger(connection.port)) return fail(`${path}.port must be an integer`)
+    }
   }
   return { ok: true, doc: value as OrcadbDoc }
 }

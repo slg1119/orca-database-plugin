@@ -1,19 +1,23 @@
 // Data shapes shared by the editor frame and the worker. Pure types: no DOM, no Node.
 // Spec: docs/superpowers/specs/2026-12-04-db-explorer-design.md §5, §6.1
 
-export type DriverId = 'postgres' | 'mysql' | 'oracle'
+export type DriverId = 'postgres' | 'mysql' | 'oracle' | 'sqlite'
 export type TlsMode = 'disable' | 'require' | 'verify-ca' | 'verify-full'
 export type ConnectionColor = 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'purple'
 
-export const DEFAULT_PORTS: Record<DriverId, number> = { postgres: 5432, mysql: 3306, oracle: 1521 }
+export const DEFAULT_PORTS: Partial<Record<DriverId, number>> = { postgres: 5432, mysql: 3306, oracle: 1521 }
 
 /** One connection as stored in the shared `.orcadb` file. Never holds a user name or password. */
 export type ConnectionConfig = {
   id: string
   name: string
   driver: DriverId
-  host: string
-  port: number
+  /** Network databases only. SQLite uses `file` instead. */
+  host?: string
+  /** Network databases only. SQLite uses `file` instead. */
+  port?: number
+  /** SQLite database file path, or `:memory:` for a scratch database. */
+  file?: string
   /** PG: database name. MySQL: default database (absent: list every database). Oracle: service name. */
   database?: string
   /** Oracle only: an EZConnect or TNS string that replaces host/port/database. */

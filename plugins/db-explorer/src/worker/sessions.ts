@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { ConnectionConfig, LocalOverrides } from '../shared/model.ts'
 import { appError } from '../shared/protocol.ts'
@@ -9,6 +10,7 @@ import { loadDriver } from './drivers/index.ts'
 import type { Tunnel, TunnelSpec } from './tunnel.ts'
 import { openTunnel } from './tunnel.ts'
 import { mapDriverError } from './util/errors.ts'
+import { resolveSqliteFile } from './drivers/sqlite/path.ts'
 
 export type SessionClock = {
   now(): number
@@ -91,9 +93,47 @@ export class SessionManager {
     hasPassword: boolean
     hasUser: boolean
   }> {
-    if (!conn || typeof conn.id !== 'string' || !conn.id || typeof conn.host !== 'string' || !Number.isInteger(conn.port)) {
+    if (!conn || typeof conn.id !== 'string' || !conn.id) {
       throw appError('invalid', 'Connection settings are incomplete')
     }
+    if (conn.driver === 'sqlite') {
+      if (typeof conn.file !== 'string' || !conn.file.trim()) throw appError('invalid', 'SQLite database file is required')
+      let workspaceRoot: string | undefined
+      if (conn.file !== ':memory:' && !isAbsolute(conn.file)) {
+        const context = this.orca.host.has('workspace.readContext')
+          ? await this.orca.host.call('workspace.readContext', {})
+          : null
+        const workspaceId = context?.workspaceId
+        if (!workspaceId || !this.orca.host.has('workspace.list')) {
+          throw appError('invalid', 'A relative SQLite path needs an open Orca workspace')
+        }
+        const { workspaces } = await this.orca.host.call('workspace.list', {})
+        workspaceRoot = workspaces.find(workspace => workspace.id === workspaceId)?.path
+        if (!workspaceRoot) throw appError('invalid', 'Could not find the current Orca workspace root for the SQLite file')
+      }
+      return {
+        target: {
+          // SQLite is local and does not use network address fields.
+          host: '', port: 0, originalHost: '',
+          filePath: conn.file === ':memory:'
+            ? `file:orca-db-explorer-${encodeURIComponent(conn.id)}?mode=memory&cache=shared`
+            : resolveSqliteFile(conn.file, workspaceRoot ?? process.cwd()),
+          tls: { mode: 'disable' },
+          readOnly: Boolean(conn.readOnly),
+          connectTimeoutMs: 10_000,
+          ...(purpose === 'meta' ? { statementTimeoutMs: 30_000 } : {}),
+          purpose
+        },
+        releaseTunnel: async () => {},
+        hasPassword: false,
+        hasUser: true
+      }
+    }
+    if (typeof conn.host !== 'string' || !conn.host || typeof conn.port !== 'number' || !Number.isInteger(conn.port)) {
+      throw appError('invalid', 'Connection settings are incomplete')
+    }
+    const configuredHost = conn.host
+    const configuredPort = conn.port
     const local = await this.credentials.getLocal(conn.id)
     await this.changedConfig(conn.id, stable({ shared: conn, local }))
     const [password, sshPassword, sshPassphrase] = await Promise.all([
@@ -111,8 +151,8 @@ export class SessionManager {
       }
     }
 
-    let host = conn.host
-    let port = conn.port
+    let host = configuredHost
+    let port = configuredPort
     let releaseTunnel = async () => {}
     if (conn.ssh) {
       const auth = local.ssh?.auth ?? 'agent'
@@ -133,7 +173,7 @@ export class SessionManager {
       target: {
         host,
         port,
-        originalHost: conn.host,
+        originalHost: configuredHost,
         ...(conn.database !== undefined ? { database: conn.database } : {}),
         ...(conn.connectString !== undefined ? { connectString: conn.connectString } : {}),
         ...(conn.oracle?.sid !== undefined ? { oracleSid: conn.oracle.sid } : {}),
@@ -163,8 +203,8 @@ export class SessionManager {
       ...(local.ssh?.keyFile ? { keyFile: local.ssh.keyFile } : {}),
       ...(password !== undefined ? { password } : {}),
       ...(passphrase !== undefined ? { passphrase } : {}),
-      dstHost: conn.host,
-      dstPort: conn.port,
+      dstHost: conn.host!,
+      dstPort: conn.port!,
       onHostKey: async fingerprint => {
         const key = `ssh-known:${conn.ssh!.host}:${conn.ssh!.port}`
         const known = await this.orca.storage.get(key)
