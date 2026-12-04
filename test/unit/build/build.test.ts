@@ -199,6 +199,13 @@ test('SQL syntax highlighting uses light and dark contrast tokens', () => {
   assert.doesNotMatch(editor, /defaultHighlightStyle/)
 })
 
+test('table tabs show their row count only in the grid status line', () => {
+  const tableTab = readFileSync(join(pluginRoot, 'src/editor/table/TableTab.tsx'), 'utf8')
+  const grid = readFileSync(join(pluginRoot, 'src/editor/grid/Grid.tsx'), 'utf8')
+  assert.doesNotMatch(tableTab, /dbx-table-count/)
+  assert.match(grid, /dbx-grid-row-count/)
+})
+
 test('dev build loads the mock before the editor and production removes dev output', (t) => {
   const root = copyProject(t)
   mkdirSync(join(root, 'src/editor/dev'), { recursive: true })
