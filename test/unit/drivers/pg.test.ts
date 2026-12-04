@@ -4,6 +4,9 @@ import type { TableQuery } from '../../../src/worker/drivers/driver.ts'
 import { countSql, pageSql, quoteIdent, setSchemaSql } from '../../../src/worker/drivers/pg/sql.ts'
 import { connectionError, describeError } from '../../../src/worker/drivers/pg/errors.ts'
 import { textParser } from '../../../src/worker/drivers/pg/values.ts'
+import { clientConfig } from '../../../src/worker/drivers/pg/session.ts'
+import type { PeerCertificate } from 'node:tls'
+import type { ResolvedTarget } from '../../../src/worker/drivers/driver.ts'
 
 const base: TableQuery = {
   schema: 'my"schema',
@@ -144,4 +147,29 @@ test('text parsers convert boolean, small integers, floats and bytea', () => {
   assert.equal(textParser(701)('3.141592653589793'), Math.PI)
   const bytes = textParser(17)('\\x' + 'ff'.repeat(300))
   assert.deepEqual(bytes, new Uint8Array(300).fill(255))
+})
+
+test('TLS options verify against the original database host through a tunnel', () => {
+  const target: ResolvedTarget = {
+    host: '127.0.0.1', port: 54321, originalHost: 'db.example.test',
+    database: 'test', user: 'user', password: 'secret', tls: { mode: 'disable' },
+    readOnly: false, connectTimeoutMs: 1000, purpose: 'console'
+  }
+  assert.equal(clientConfig(target).ssl, false)
+  const required = clientConfig({ ...target, tls: { mode: 'require' } }).ssl
+  assert.deepEqual(required, { rejectUnauthorized: false })
+  const ca = clientConfig({ ...target, tls: { mode: 'verify-ca', ca: 'pem' } }).ssl
+  assert.ok(ca && typeof ca === 'object')
+  assert.equal(ca.ca, 'pem')
+  assert.equal(ca.rejectUnauthorized, true)
+  const certificate = { subject: { CN: target.originalHost }, subjectaltname: 'DNS:db.example.test' } as PeerCertificate
+  assert.equal(ca.checkServerIdentity?.('irrelevant', certificate), undefined)
+  const full = clientConfig({ ...target, tls: { mode: 'verify-full', ca: 'pem' } }).ssl
+  assert.ok(full && typeof full === 'object')
+  assert.equal(full.servername, target.originalHost)
+  assert.equal(full.rejectUnauthorized, true)
+  assert.equal(full.checkServerIdentity?.('127.0.0.1', certificate), undefined)
+  assert.ok(full.checkServerIdentity?.('127.0.0.1', {
+    subject: { CN: 'wrong.example.test' }, subjectaltname: 'DNS:wrong.example.test'
+  } as PeerCertificate))
 })
