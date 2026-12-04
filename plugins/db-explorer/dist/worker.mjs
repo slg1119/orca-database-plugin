@@ -913,7 +913,7 @@ function registerResultHandlers(context) {
 
 // src/worker/handlers/workspace.ts
 import { open, stat as stat2 } from "node:fs/promises";
-import { isAbsolute, relative } from "node:path";
+import { isAbsolute, relative, sep } from "node:path";
 
 // src/shared/orcadb.ts
 function isObject(value) {
@@ -1037,8 +1037,11 @@ async function findMatchingWorkspaceFile(workspaces, focusedWorkspaceId, fingerp
 
 // src/worker/handlers/workspace.ts
 var LAST_WORKSPACE_KEY = "lastWorkspace";
+var LAST_WORKSPACE_BY_WORKSPACE_KEY = "lastWorkspaceByWorkspace";
+var MAX_WORKSPACE_RECORDS = 50;
 var MAX_DOCUMENT_BYTES = 64 * 1024 * 1024;
 var MAX_PANEL_DOCUMENT_BYTES = 1024 * 1024;
+var DEFAULT_TOOLTIP = "Open last database workspace";
 var OPEN_LAST_NOTICE = "No database workspace yet. Create one from the + menu: New database workspace.";
 var PANEL_FILE_UNAVAILABLE = "The last database workspace file is unavailable or could not be read.";
 function invalidNoteInput() {
@@ -1060,10 +1063,13 @@ function validateNoteOpenedInput(input) {
     size: value.size
   };
 }
-function isLastWorkspace(value) {
+function isWorkspaceFileRecord(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const record = value;
-  return typeof record.workspaceId === "string" && record.workspaceId.length > 0 && typeof record.path === "string" && isAbsolute(record.path) && typeof record.name === "string" && record.name.length > 0 && typeof record.at === "number" && Number.isFinite(record.at);
+  return typeof record.path === "string" && isAbsolute(record.path) && typeof record.name === "string" && record.name.length > 0 && typeof record.at === "number" && Number.isFinite(record.at);
+}
+function isLastWorkspace(value) {
+  return isWorkspaceFileRecord(value) && typeof value.workspaceId === "string" && value.workspaceId.length > 0;
 }
 function hostErrorCode(error) {
   const code = error?.code;
@@ -1131,8 +1137,57 @@ async function readPanelDocument(path2) {
     }
   }
 }
+function toWorkspaceFileRecord(record) {
+  return { path: record.path, name: record.name, at: record.at };
+}
+function limitWorkspaceRecords(records) {
+  const newest = Object.entries(records).sort(([, left], [, right]) => right.at - left.at).slice(0, MAX_WORKSPACE_RECORDS);
+  return Object.fromEntries(newest);
+}
+function isInsideWorkspace(workspacePath, filePath) {
+  const pathFromRoot = relative(workspacePath, filePath);
+  return pathFromRoot.length > 0 && pathFromRoot !== ".." && !pathFromRoot.startsWith(`..${sep}`) && !isAbsolute(pathFromRoot);
+}
+async function fileExists(path2) {
+  try {
+    return (await stat2(path2)).isFile();
+  } catch {
+    return false;
+  }
+}
+async function writeWorkspaceHistory(context, history) {
+  const { storage } = context.orca;
+  await Promise.all([
+    storage.set(LAST_WORKSPACE_BY_WORKSPACE_KEY, history.byWorkspace),
+    history.last ? storage.set(LAST_WORKSPACE_KEY, history.last) : storage.delete(LAST_WORKSPACE_KEY)
+  ]);
+}
+async function readWorkspaceHistory(context) {
+  const { storage } = context.orca;
+  const [storedLast, storedByWorkspace] = await Promise.all([
+    storage.get(LAST_WORKSPACE_KEY),
+    storage.get(LAST_WORKSPACE_BY_WORKSPACE_KEY)
+  ]);
+  let last = isLastWorkspace(storedLast) ? storedLast : void 0;
+  const storedEntries = storedByWorkspace && typeof storedByWorkspace === "object" && !Array.isArray(storedByWorkspace) ? Object.entries(storedByWorkspace) : [];
+  const validEntries = storedEntries.filter(([workspaceId, record]) => workspaceId.length > 0 && isWorkspaceFileRecord(record));
+  const existingEntries = await Promise.all(validEntries.map(async ([workspaceId, record]) => {
+    const entry = record;
+    return await fileExists(entry.path) ? [workspaceId, toWorkspaceFileRecord(entry)] : null;
+  }));
+  let byWorkspace = Object.fromEntries(existingEntries.filter((entry) => entry !== null));
+  if (last && !await fileExists(last.path)) last = void 0;
+  if (Object.keys(byWorkspace).length === 0 && last) {
+    byWorkspace = { [last.workspaceId]: toWorkspaceFileRecord(last) };
+  }
+  byWorkspace = limitWorkspaceRecords(byWorkspace);
+  const history = { last, byWorkspace };
+  const mapIsUnchanged = storedByWorkspace == null && Object.keys(byWorkspace).length === 0 || storedByWorkspace !== null && typeof storedByWorkspace === "object" && !Array.isArray(storedByWorkspace) && JSON.stringify(storedByWorkspace) === JSON.stringify(byWorkspace);
+  const lastIsUnchanged = last ? isLastWorkspace(storedLast) && storedLast.workspaceId === last.workspaceId && storedLast.path === last.path && storedLast.name === last.name && storedLast.at === last.at : storedLast == null;
+  if (!mapIsUnchanged || !lastIsUnchanged) await writeWorkspaceHistory(context, history);
+  return history;
+}
 async function showNoWorkspace(context, signal) {
-  await context.orca.storage.delete(LAST_WORKSPACE_KEY);
   await context.orca.host.call("notifications.show", {
     title: "DB Explorer",
     body: OPEN_LAST_NOTICE
@@ -1140,24 +1195,44 @@ async function showNoWorkspace(context, signal) {
 }
 async function openLastWorkspace(context, signal) {
   const { orca } = context;
-  const stored = await orca.storage.get(LAST_WORKSPACE_KEY);
-  if (!isLastWorkspace(stored)) {
+  let focusedWorkspaceId;
+  try {
+    focusedWorkspaceId = (await orca.host.call("workspace.readContext", {}, { signal }))?.workspaceId;
+  } catch (error) {
+    orca.log(`Could not read the focused workspace: ${String(error)}`);
+  }
+  const history = await readWorkspaceHistory(context);
+  const focusedRecord = focusedWorkspaceId ? history.byWorkspace[focusedWorkspaceId] : void 0;
+  if (focusedWorkspaceId && focusedRecord) {
+    let path2 = focusedRecord.path;
+    try {
+      const { workspaces: workspaces2 } = await orca.host.call("workspace.list", {}, { signal });
+      const workspace2 = workspaces2.find((item) => item.id === focusedWorkspaceId);
+      if (workspace2 && isInsideWorkspace(workspace2.path, path2)) path2 = relative(workspace2.path, path2);
+    } catch (error) {
+      orca.log(`Could not resolve the focused workspace path: ${String(error)}`);
+    }
+    await orca.host.call("editor.open", {
+      workspaceId: focusedWorkspaceId,
+      path: path2
+    }, { signal });
+    return;
+  }
+  const stored = history.last;
+  if (!stored) {
     await showNoWorkspace(context, signal);
     return;
+  }
+  if (focusedWorkspaceId) {
+    try {
+      await orca.host.call("editor.open", { workspaceId: focusedWorkspaceId, path: stored.path }, { signal });
+      return;
+    } catch {
+    }
   }
   const { workspaces } = await orca.host.call("workspace.list", {}, { signal });
   const workspace = workspaces.find((item) => item.id === stored.workspaceId);
   if (!workspace) {
-    await showNoWorkspace(context, signal);
-    return;
-  }
-  try {
-    const file = await stat2(stored.path);
-    if (!file.isFile()) {
-      await showNoWorkspace(context, signal);
-      return;
-    }
-  } catch {
     await showNoWorkspace(context, signal);
     return;
   }
@@ -1172,9 +1247,49 @@ async function openLastWorkspace(context, signal) {
     }, { signal });
   }
 }
+async function updateOpenLastTooltip(context, focusedWorkspaceId, history, state, signal, knownWorkspaces, knownSourceName) {
+  const { orca } = context;
+  const ownRecord = focusedWorkspaceId ? history.byWorkspace[focusedWorkspaceId] : void 0;
+  const record = ownRecord ?? history.last;
+  let tooltip = DEFAULT_TOOLTIP;
+  if (ownRecord) {
+    tooltip = `Open ${ownRecord.name}`;
+  } else if (record) {
+    const isOtherWorkspace = !focusedWorkspaceId || history.last?.workspaceId !== focusedWorkspaceId;
+    if (isOtherWorkspace) {
+      let sourceName = knownSourceName ?? history.last?.workspaceId ?? "";
+      if (!knownSourceName) {
+        try {
+          const workspaces = knownWorkspaces ?? (await orca.host.call(
+            "workspace.list",
+            {},
+            signal ? { signal } : {}
+          )).workspaces;
+          sourceName = workspaces.find((workspace) => workspace.id === history.last?.workspaceId)?.name ?? sourceName;
+        } catch (error) {
+          orca.log(`Could not resolve the last workspace display name: ${String(error)}`);
+        }
+      }
+      tooltip = `Open ${record.name} (from ${sourceName})`;
+    } else {
+      tooltip = `Open ${record.name}`;
+    }
+  }
+  if (tooltip === state.current) return;
+  try {
+    await orca.host.call("statusBar.update", { id: "open-last", tooltip }, signal ? { signal } : {});
+    state.current = tooltip;
+  } catch (error) {
+    orca.log(`Could not update the workspace status bar item: ${String(error)}`);
+  }
+}
 function registerWorkspaceHandlers(context) {
   const { orca } = context;
   let cachedMatch;
+  let cachedWorkspaceName;
+  let cachedWorkspaceId;
+  const tooltipState = { current: DEFAULT_TOOLTIP };
+  let contextRevision = 0;
   orca.panels.handle("panel.workspace", async (input) => {
     validatePanelInput(input);
     const last = await orca.storage.get(LAST_WORKSPACE_KEY);
@@ -1197,41 +1312,57 @@ function registerWorkspaceHandlers(context) {
   });
   orca.panels.handle("workspace.noteOpened", async (input, { signal }) => {
     const note = validateNoteOpenedInput(input);
+    const revision = ++contextRevision;
     const fingerprint2 = `${note.sha256.toLowerCase()}:${note.size}`;
-    const previous = await orca.storage.get(LAST_WORKSPACE_KEY);
+    const history = await readWorkspaceHistory(context);
     let match = null;
-    if (cachedMatch?.fingerprint === fingerprint2) {
-      if (isLastWorkspace(previous) && previous.workspaceId === cachedMatch.record.workspaceId && previous.path === cachedMatch.record.path && previous.name === cachedMatch.record.name) {
-        match = { ...cachedMatch.record, at: Date.now() };
-      } else {
-        cachedMatch = void 0;
-      }
+    let workspaces;
+    if (cachedMatch?.fingerprint === fingerprint2 && history.last?.workspaceId === cachedMatch.record.workspaceId && history.last.path === cachedMatch.record.path && history.last.name === cachedMatch.record.name && await fileExists(cachedMatch.record.path)) {
+      match = { ...cachedMatch.record, at: Date.now() };
+      cachedMatch = { fingerprint: fingerprint2, record: match };
     }
     if (!match) {
-      const { workspaces } = await orca.host.call("workspace.list", {}, { signal });
+      cachedMatch = void 0;
+      const result = await orca.host.call("workspace.list", {}, { signal });
+      workspaces = result.workspaces;
       match = await findMatchingWorkspaceFile(workspaces, note.workspaceId, {
         sha256: note.sha256,
         size: note.size
       });
-    }
-    if (match) {
-      const changed = !isLastWorkspace(previous) || previous.workspaceId !== match.workspaceId || previous.path !== match.path || previous.name !== match.name;
-      cachedMatch = { fingerprint: fingerprint2, record: match };
-      await orca.storage.set(LAST_WORKSPACE_KEY, match);
-      if (changed) orca.panels.post("panel.workspaceChanged", { name: match.name });
-    }
-    const last = match ?? previous;
-    if (isLastWorkspace(last)) {
-      try {
-        await orca.host.call("statusBar.update", {
-          id: "open-last",
-          tooltip: `Open ${last.name}`
-        }, { signal });
-      } catch (error) {
-        orca.log(`Could not update the workspace status bar item: ${String(error)}`);
+      if (match) {
+        cachedWorkspaceId = match.workspaceId;
+        cachedWorkspaceName = workspaces.find((workspace) => workspace.id === match?.workspaceId)?.name;
       }
     }
+    if (match) {
+      const changed = history.last?.workspaceId !== match.workspaceId || history.last?.path !== match.path || history.last?.name !== match.name;
+      cachedMatch = { fingerprint: fingerprint2, record: match };
+      history.last = match;
+      if (changed) orca.panels.post("panel.workspaceChanged", { name: match.name });
+      if (note.workspaceId) {
+        history.byWorkspace = limitWorkspaceRecords({
+          ...history.byWorkspace,
+          [note.workspaceId]: toWorkspaceFileRecord(match)
+        });
+      }
+      await writeWorkspaceHistory(context, history);
+    }
+    const sourceName = cachedWorkspaceId === history.last?.workspaceId ? cachedWorkspaceName : void 0;
+    if (revision === contextRevision) {
+      await updateOpenLastTooltip(context, note.workspaceId, history, tooltipState, signal, workspaces, sourceName);
+    }
     return null;
+  });
+  orca.events?.on("workspace.changed", async ({ context: focused }) => {
+    const revision = ++contextRevision;
+    try {
+      const history = await readWorkspaceHistory(context);
+      if (revision !== contextRevision) return;
+      const sourceName = focused?.workspaceId && focused.workspaceId === history.last?.workspaceId ? focused.displayName : cachedWorkspaceId === history.last?.workspaceId ? cachedWorkspaceName : void 0;
+      await updateOpenLastTooltip(context, focused?.workspaceId, history, tooltipState, void 0, void 0, sourceName);
+    } catch (error) {
+      orca.log(`Could not refresh the workspace status bar item: ${String(error)}`);
+    }
   });
   orca.commands?.register("open-last", (_args, { signal }) => openLastWorkspace(context, signal));
 }
