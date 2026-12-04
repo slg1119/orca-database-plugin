@@ -1,4 +1,4 @@
-import type { Column, ConnectionConfig, RawValue } from '../../../src/shared/model.ts'
+import type { Column, CompletionSchema, ConnectionConfig, RawValue } from '../../../src/shared/model.ts'
 import type {
   Driver,
   DriverErrorInfo,
@@ -16,6 +16,7 @@ export type FakeDriverOptions = {
   estimate?: number | null
   rowsBySql?: Record<string, RawValue[][]>
   tableRows?: RawValue[][]
+  completion?: CompletionSchema
   blockSql?: string
 }
 
@@ -37,7 +38,7 @@ export class FakeDriver implements Driver {
       indexes: [], foreignKeys: []
     }),
     ddl: async () => 'CREATE TABLE users (id int, label text)',
-    completion: async () => ({ public: { users: ['id', 'label'] } }),
+    completion: async () => this.options.completion ?? ({ public: { users: ['id', 'label'] } }),
     estimatedCount: async () => this.options.estimate ?? null
   }
   options: FakeDriverOptions = {}

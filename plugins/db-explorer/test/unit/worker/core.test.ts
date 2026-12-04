@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { mockHost, mountWorker } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { ConnectionConfig } from '../../../src/shared/model.ts'
-import { parseAppError } from '../../../src/shared/protocol.ts'
+import { LIMITS, parseAppError } from '../../../src/shared/protocol.ts'
 import { createCredentials } from '../../../src/worker/credentials.ts'
 import { registerDriverForTests } from '../../../src/worker/drivers/index.ts'
 import type { SessionClock } from '../../../src/worker/sessions.ts'
@@ -169,6 +169,47 @@ test('table paging maps sort and filters by column name, and count falls back to
     assert.deepEqual(driver.pageQueries[0]?.sort, [{ column: 'label', dir: 'desc' }])
     assert.deepEqual(driver.pageQueries[0]?.filters, [{ column: 'label', filter: { op: 'eq', value: 'one' } }])
     assert.deepEqual(await mounted.request('table.count', { conn: fakeConnection, schema: 'public', table: 'users' }), { count: 87, exact: false })
+  } finally {
+    await finish(mounted)
+  }
+})
+
+test('table pages stay within the bridge budget and report rows cut for size', async () => {
+  const mounted = await mount()
+  const columns = Array.from({ length: 200 }, (_, index) => ({ name: `wide_${index}`, type: 'text' }))
+  driver.columns.splice(0, driver.columns.length, ...columns)
+  driver.setOptions({ tableRows: Array.from({ length: 10 }, () => columns.map(() => 'x'.repeat(1_100))) })
+  try {
+    const page = await mounted.request('table.page', {
+      conn: fakeConnection, schema: 'public', table: 'wide', offset: 0, limit: 10
+    })
+    assert.ok(Buffer.byteLength(JSON.stringify(page)) <= LIMITS.answerBudgetBytes)
+    assert.ok(page.rows.length >= 1)
+    assert.ok(page.rows.length < 10)
+    assert.equal(page.hasMore, true)
+  } finally {
+    await finish(mounted)
+  }
+})
+
+test('metadata completion stops before a whole table would exceed the bridge budget', async () => {
+  const mounted = await mount()
+  const columnNames = Array.from({ length: 20 }, (_, index) => `column_${index}_${'x'.repeat(450)}`)
+  const completion = Object.fromEntries(Array.from({ length: 120 }, (_, index) => [
+    `table_${String(index).padStart(3, '0')}`,
+    columnNames
+  ]))
+  driver.setOptions({ completion: { public: completion } })
+  try {
+    const answer = await mounted.request('meta.completion', { conn: fakeConnection })
+    assert.ok(Buffer.byteLength(JSON.stringify(answer)) <= LIMITS.answerBudgetBytes)
+    const tables = answer.schemas.public ?? {}
+    const names = Object.keys(tables)
+    assert.ok(names.length > 0)
+    assert.ok(names.length < Object.keys(completion).length)
+    assert.deepEqual(names, Object.keys(completion).slice(0, names.length))
+    assert.deepEqual(tables[names.at(-1)!], columnNames)
+    assert.equal(Object.hasOwn(answer, 'truncated'), false)
   } finally {
     await finish(mounted)
   }
