@@ -140,8 +140,8 @@ function editorTheme(colorScheme: 'light' | 'dark') {
     },
     '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: 'var(--dbx-surface-soft)' },
     '.cm-tooltip': {
-      color: 'var(--dbx-fg)',
-      backgroundColor: 'var(--dbx-surface)',
+      color: 'var(--dbx-popover-fg)',
+      backgroundColor: 'var(--dbx-popover)',
       border: '1px solid var(--dbx-line)',
     },
     '.cm-dbx-error': { textDecoration: 'underline wavy var(--dbx-danger)', textUnderlineOffset: '3px' },

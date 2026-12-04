@@ -9,7 +9,7 @@
   color: var(--dbx-fg);
   background: var(--dbx-bg);
   border-top: 3px solid var(--dbx-accent);
-  font: 13px/1.45 system-ui, sans-serif;
+  font: 13px/1.45 var(--dbx-font-sans);
 }
 
 .dbx-console *,
@@ -28,19 +28,24 @@
 .dbx-console button,
 .dbx-console select,
 .dbx-console input {
-  border: 1px solid var(--dbx-line);
-  border-radius: 5px;
-  background: var(--dbx-bg);
+  border: 1px solid var(--dbx-input);
+  border-radius: var(--dbx-radius);
+  background: var(--dbx-surface);
+  color: var(--dbx-surface-fg);
 }
 
 .dbx-console button {
   min-height: 29px;
   padding: 4px 9px;
+  border-color: var(--dbx-line);
+  background: var(--dbx-secondary);
+  color: var(--dbx-secondary-fg);
   cursor: pointer;
 }
 
 .dbx-console button:hover:not(:disabled) {
   background: var(--dbx-surface-soft);
+  color: var(--dbx-surface-soft-fg);
 }
 
 .dbx-console button:disabled {
@@ -80,7 +85,7 @@
 .dbx-console-actions > button:first-child:disabled {
   color: var(--dbx-muted);
   border-color: var(--dbx-line);
-  background: var(--dbx-surface-soft);
+  background: var(--dbx-muted-bg);
   cursor: not-allowed;
   opacity: 1;
 }
@@ -162,7 +167,7 @@
 }
 
 .dbx-console-splitter:focus-visible {
-  outline: 2px solid var(--dbx-accent);
+  outline: 2px solid var(--dbx-ring);
   outline-offset: -2px;
 }
 
@@ -290,7 +295,8 @@
   width: min(420px, 90%);
   padding: 10px;
   border-left: 1px solid var(--dbx-line);
-  background: var(--dbx-surface);
+  background: var(--dbx-popover);
+  color: var(--dbx-popover-fg);
   box-shadow: -8px 0 24px rgb(0 0 0 / 12%);
 }
 
@@ -305,6 +311,10 @@
   min-width: 28px;
   padding: 0;
   font-size: 18px;
+}
+
+.dbx-history-panel button {
+  color: inherit;
 }
 
 .dbx-history-panel input {
