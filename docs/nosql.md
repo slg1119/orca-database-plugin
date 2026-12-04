@@ -18,7 +18,7 @@ The Redis contract exposes keyspace discovery, cursor-based `SCAN`, key inspecti
 
 The `nosql.redis.*` and `nosql.mongo.*` requests are independent from `meta.*`, `table.*`, and `query.*`. All paging inputs are validated and bounded in the worker. Redis command text is tokenized with quoted argument support and never passed through a shell. The Mongo console accepts only a fixed grammar and parses arguments with BSON EJSON; it never evaluates JavaScript.
 
-Redis writes and Mongo writes are rejected on read-only connections. Destructive Redis commands and Mongo write/drop operations require a UI confirmation and a second worker-side confirmation flag. Unknown Redis commands and unsupported Mongo statements fail closed.
+Redis writes and Mongo writes are rejected on read-only connections. Redis writes and Mongo write/drop operations require a UI confirmation and a second worker-side confirmation flag. Unknown Redis commands are treated as writes; unsupported Mongo statements fail closed.
 
 ## Editor integration
 

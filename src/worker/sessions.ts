@@ -91,7 +91,8 @@ export class SessionManager {
     hasPassword: boolean
     hasUser: boolean
   }> {
-    if (!conn || typeof conn.id !== 'string' || !conn.id || typeof conn.host !== 'string' || !Number.isInteger(conn.port)) {
+    const uriOnlyMongo = conn?.driver === 'mongodb' && Boolean(conn.mongodb?.connectionString?.trim())
+    if (!conn || typeof conn.id !== 'string' || !conn.id || typeof conn.host !== 'string' || !Number.isInteger(conn.port) || (!conn.host && !uriOnlyMongo)) {
       throw appError('invalid', 'Connection settings are incomplete')
     }
     const local = await this.credentials.getLocal(conn.id)
@@ -139,7 +140,7 @@ export class SessionManager {
         ...(conn.oracle?.sid !== undefined ? { oracleSid: conn.oracle.sid } : {}),
         ...(local.user !== undefined ? { user: local.user } : {}),
         ...(password !== null ? { password } : {}),
-        tls: { mode: conn.tls?.mode ?? 'disable', ...(ca !== undefined ? { ca } : {}), ...(local.tls?.walletDir ? { walletDir: local.tls.walletDir } : {}) },
+        tls: { mode: conn.tls?.mode ?? 'disable', ...(ca !== undefined ? { ca } : {}), ...(caFile ? { caFile } : {}), ...(local.tls?.walletDir ? { walletDir: local.tls.walletDir } : {}) },
         readOnly: Boolean(conn.readOnly),
         connectTimeoutMs: 10_000,
         ...(purpose === 'meta' ? { statementTimeoutMs: 30_000 } : {}),
@@ -199,6 +200,7 @@ export class SessionManager {
   }
 
   private async openSession(conn: ConnectionConfig, purpose: ResolvedTarget['purpose']): Promise<ManagedSession> {
+    if (conn.driver === 'redis' || conn.driver === 'mongodb') throw appError('invalid', 'Use the NoSQL request path for this connection')
     this.state(conn.id, 'connecting')
     let releaseTunnel: () => Promise<void> = async () => {}
     let hasPassword = false
@@ -237,6 +239,27 @@ export class SessionManager {
   async resolveTarget(conn: ConnectionConfig, purpose: ResolvedTarget['purpose']): Promise<ResolvedTarget> {
     const resolved = await this.makeTarget(conn, purpose, false)
     return resolved.target
+  }
+
+  /** Resolves local credentials and holds the existing tunnel while a NoSQL request is active. */
+  async withTarget<T>(
+    conn: ConnectionConfig,
+    purpose: ResolvedTarget['purpose'],
+    run: (target: ResolvedTarget, credentials: { hasPassword: boolean; hasUser: boolean }) => Promise<T>
+  ): Promise<T> {
+    this.state(conn.id, 'connecting')
+    let resolved: Awaited<ReturnType<SessionManager['makeTarget']>> | undefined
+    try {
+      resolved = await this.makeTarget(conn, purpose, true)
+      const result = await run(resolved.target, { hasPassword: resolved.hasPassword, hasUser: resolved.hasUser })
+      this.state(conn.id, 'idle')
+      return result
+    } catch (error) {
+      this.state(conn.id, 'error', error instanceof Error ? error.message : String(error))
+      throw error
+    } finally {
+      if (resolved) await resolved.releaseTunnel()
+    }
   }
 
   private async closeSlot(connId: string, pool: MetaPool, slot: MetaSlot): Promise<void> {

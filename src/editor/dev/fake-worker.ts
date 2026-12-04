@@ -295,7 +295,7 @@ fakeWorkerHandlers.set('console.setSchema', ({ consoleId, schema }: { consoleId:
 fakeWorkerHandlers.set('console.close', ({ consoleId }: { consoleId: string }) => { consoleSchemas.delete(consoleId); return null })
 fakeWorkerHandlers.set('query.start', ({ consoleId, conn, sql }: { consoleId: string; conn: ConnectionConfig; sql: string }) => {
   const jobId = `job-${sequence++}`
-  const statements = splitStatements(sql, conn.driver).map((statement, index): StatementResult => ({
+  const statements = splitStatements(sql, conn.driver as import('../../shared/sql/index.ts').Dialect).map((statement, index): StatementResult => ({
     index,
     sql: statement.text.slice(0, 200),
     range: [statement.start, statement.end],

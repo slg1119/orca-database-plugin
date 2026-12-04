@@ -95,6 +95,23 @@ export type ConnState = {
 export type ExportFormat = 'csv' | 'json' | 'sql' | 'markdown'
 export type ExportSource = { resultId: string } | { conn: ConnectionConfig; schema: string; table: string }
 
+export type RedisDatabaseInfo = { index: number; keys: number; expires: number }
+export type RedisKeyInfo = { key: string; type: string; ttl: number }
+export type RedisKeyView = {
+  type: string
+  ttl: number
+  length: number | null
+  memoryBytes: number | null
+  textValue: string | null
+  jsonValue: string | null
+  columns: Column[]
+  rows: Cell[][]
+  nextCursor: string | null
+  hasMore: boolean
+}
+export type NoSqlGridAnswer = { columns: Column[]; rows: Cell[][]; summary: string }
+export type MongoCollectionInfo = { name: string; kind: 'collection' | 'view'; count: number | null }
+
 type Conn = { conn: ConnectionConfig }
 type ValueAnswer = { value: string | null; kind: 'text' | 'hex' }
 export type PanelWorkspaceAnswer = {
@@ -187,6 +204,45 @@ declare module 'orca' {
         column: string
       }
       output: ValueAnswer
+    }
+
+    'redis.test': { input: Conn; output: { serverVersion: string; latencyMs: number } }
+    'redis.databases': { input: Conn; output: { databases: RedisDatabaseInfo[] } }
+    'redis.keys': {
+      input: Conn & { databaseIndex: number; pattern?: string; cursor?: string; count?: number }
+      output: { keys: RedisKeyInfo[]; nextCursor: string | null }
+    }
+    'redis.key': {
+      input: Conn & { databaseIndex: number; key: string; cursor?: string; offset?: number; count?: number }
+      output: RedisKeyView
+    }
+    'redis.command': { input: Conn & { command: string; confirmed: boolean }; output: NoSqlGridAnswer }
+
+    'mongo.test': { input: Conn; output: { serverVersion: string; latencyMs: number } }
+    'mongo.databases': { input: Conn; output: { databases: string[] } }
+    'mongo.collections': {
+      input: Conn & { database: string }
+      output: { collections: MongoCollectionInfo[] }
+    }
+    'mongo.indexes': {
+      input: Conn & { database: string; collection: string }
+      output: { indexes: Record<string, unknown>[] }
+    }
+    'mongo.collection.page': {
+      input: Conn & { database: string; collection: string; filter?: string; sort?: string; projection?: string; columns?: Column[]; offset: number; limit: number }
+      output: { columns: Column[]; rows: Cell[][]; count: number }
+    }
+    'mongo.collection.document': {
+      input: Conn & { database: string; collection: string; filter?: string; sort?: string; projection?: string; offset: number }
+      output: { document: string | null }
+    }
+    'mongo.console': {
+      input: Conn & { statement: string; database?: string; confirmed: boolean }
+      output: NoSqlGridAnswer
+    }
+    'mongo.export.start': {
+      input: Conn & { database: string; collection: string; filter?: string; sort?: string; projection?: string; format: 'json' | 'csv' }
+      output: { exportId: string; bytes: number; chunks: number; rows: number; truncated: boolean }
     }
 
     'export.start': {

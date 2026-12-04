@@ -32,7 +32,7 @@ function readOnlyBlock(sql: string, dialect: Dialect): string | null {
 
 export function QuickQuery(props: { conn: ConnectionConfig; services: EditorServices }): JSX.Element {
   const { conn, services } = props
-  const dialect: Dialect = conn.driver === 'oracle' ? 'oracle' : conn.driver
+  const dialect: Dialect = conn.driver === 'oracle' ? 'oracle' : conn.driver as Dialect
   const consoleId = useMemo(() => `panel-${crypto.randomUUID()}`, [conn.id])
   const editorHost = useRef<HTMLDivElement>(null)
   const editor = useRef<EditorView | null>(null)

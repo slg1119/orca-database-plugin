@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'preact/hooks'
 import type { ConnectionConfig, ObjectKind, SchemaInfo } from '../../shared/model.ts'
 import { doc, readOnlyDoc, updateDoc } from '../store/doc.ts'
-import { newConsole, openTab, type TabState } from '../store/tabs.ts'
+import { newConsole, newNoSqlConsole, openTab, type TabState } from '../store/tabs.ts'
 import type { EditorServices } from '../services.ts'
 import { activeActivity, explorerSnapshot, openHistoryQuery, queryHistoryByConnection, sidebarExpanded } from '../shell/state.ts'
 import { buildTree, childTreeLevel, reduceTree, supportsMaterializedViews, treeIndentPx, type NodeLoadState, type TreeAction, type TreeNode, type TreeState } from './tree-model.ts'
+import { groupRedisKeys } from '../../shared/nosql/redis.ts'
 
 type Props = { services: EditorServices; onAddConnection(): void }
 type MenuState = { x: number; y: number; node: TreeNode } | null
@@ -25,7 +26,34 @@ function filterNodes(nodes: TreeNode[], state: TreeState, filter: string): TreeN
 }
 
 function nodeCanExpand(node: TreeNode): boolean {
-  return node.kind !== 'detail'
+  return !['detail', 'redis-key', 'mongo-index'].includes(node.kind) && !(node.kind === 'mongo-collection' && node.collectionKind === 'view')
+}
+
+function redisNodes(connId: string, databaseNodeId: string, databaseIndex: number, pattern: string, keys: { key: string; type: string; ttl: number }[], cursor: string | null): TreeNode[] {
+  const convert = (node: ReturnType<typeof groupRedisKeys>[number]): TreeNode => {
+    if (node.kind === 'key') return {
+      id: `redis-key:${connId}:${databaseIndex}:${node.key}`, label: node.name,
+      kind: 'redis-key', connId, databaseIndex, key: node.key, keyType: node.type, ttl: node.ttl
+    }
+    return { id: `redis-folder:${connId}:${databaseIndex}:${node.path}`, label: node.name, kind: 'redis-folder', connId, databaseIndex, children: node.children.map(convert) }
+  }
+  const children = groupRedisKeys(keys).map(convert)
+  if (cursor) children.push({
+    id: `redis-more:${connId}:${databaseIndex}:${cursor}`, label: 'Load more…', kind: 'load-more', connId,
+    databaseIndex, cursor, keyPattern: pattern, parentDatabaseNodeId: databaseNodeId
+  })
+  return children
+}
+
+function mergeRedisNodes(previous: TreeNode[], incoming: TreeNode[]): TreeNode[] {
+  const merged = new Map(previous.filter(node => node.kind !== 'load-more').map(node => [node.id, node]))
+  for (const node of incoming) {
+    const existing = merged.get(node.id)
+    merged.set(node.id, existing?.kind === 'redis-folder' && node.kind === 'redis-folder'
+      ? { ...node, children: mergeRedisNodes(existing.children ?? [], node.children ?? []) }
+      : node)
+  }
+  return [...merged.values()]
 }
 
 export function Explorer({ services, onAddConnection }: Props) {
@@ -33,6 +61,7 @@ export function Explorer({ services, onAddConnection }: Props) {
   const roots = useMemo(() => buildTree(connections.map(conn => ({ id: conn.id, conn }))), [connections])
   const [state, setState] = useState<TreeState>({})
   const [filter, setFilter] = useState('')
+  const [redisKeyPattern, setRedisKeyPattern] = useState('*')
   const [menu, setMenu] = useState<MenuState>(null)
   const [width, setWidth] = useState(260)
   const [connStates, setConnStates] = useState<Record<string, ConnState>>({})
@@ -74,10 +103,46 @@ export function Explorer({ services, onAddConnection }: Props) {
       let children: TreeNode[]
       let preloaded: { group: TreeNode; children: TreeNode[] }[] = []
       if (node.kind === 'connection') {
-        const result = await services.withPassword(conn, () => services.request('meta.schemas', { conn }))
-        children = filterSchemas(conn, result.schemas).map(schema => ({
-          id: `schema:${conn.id}:${schema.name}`, label: schema.name, kind: 'schema', connId: conn.id, schema: schema.name
+        if (conn.driver === 'redis') {
+          const result = await services.withPassword(conn, () => services.request('redis.databases', { conn }))
+          children = result.databases.map(database => ({ id: `redis-db:${conn.id}:${database.index}`, label: `DB ${database.index} · ${database.keys} keys`, kind: 'redis-database', connId: conn.id, databaseIndex: database.index }))
+        } else if (conn.driver === 'mongodb') {
+          const result = await services.withPassword(conn, () => services.request('mongo.databases', { conn }))
+          children = result.databases.map(database => ({ id: `mongo-db:${conn.id}:${database}`, label: database, kind: 'mongo-database', connId: conn.id, database }))
+        } else {
+          const result = await services.withPassword(conn, () => services.request('meta.schemas', { conn }))
+          children = filterSchemas(conn, result.schemas).map(schema => ({
+            id: `schema:${conn.id}:${schema.name}`, label: schema.name, kind: 'schema', connId: conn.id, schema: schema.name
+          }))
+        }
+      } else if (node.kind === 'redis-database' && node.databaseIndex !== undefined) {
+        const result = await services.withPassword(conn, () => services.request('redis.keys', { conn, databaseIndex: node.databaseIndex!, pattern: redisKeyPattern, count: 200 }))
+        children = redisNodes(conn.id, node.id, node.databaseIndex, redisKeyPattern, result.keys, result.nextCursor)
+      } else if (node.kind === 'load-more' && node.databaseIndex !== undefined && node.cursor && node.parentDatabaseNodeId) {
+        const result = await services.withPassword(conn, () => services.request('redis.keys', { conn, databaseIndex: node.databaseIndex!, pattern: node.keyPattern ?? redisKeyPattern, cursor: node.cursor, count: 200 }))
+        const parent = node.parentDatabaseNodeId
+        const previous = state[parent]?.children ?? []
+        children = mergeRedisNodes(previous, redisNodes(conn.id, parent, node.databaseIndex, node.keyPattern ?? redisKeyPattern, result.keys, result.nextCursor))
+        act({ type: 'loaded', id: parent, children })
+        return
+      } else if (node.kind === 'mongo-database' && node.database) {
+        const result = await services.withPassword(conn, () => services.request('mongo.collections', { conn, database: node.database! }))
+        children = result.collections.map(item => ({
+          id: `mongo-collection:${conn.id}:${node.database}:${item.name}`,
+          label: `${item.name}${item.count === null ? ' · view' : ` · ${item.count} docs`}`,
+          kind: 'mongo-collection', connId: conn.id, database: node.database, mongoCollection: item.name, collectionKind: item.kind
         }))
+      } else if (node.kind === 'mongo-collection' && node.database && node.mongoCollection) {
+        if (node.collectionKind === 'view') children = []
+        else {
+          const result = await services.withPassword(conn, () => services.request('mongo.indexes', { conn, database: node.database!, collection: node.mongoCollection! }))
+          const group: TreeNode = { id: `${node.id}:indexes`, label: `Indexes (${result.indexes.length})`, kind: 'mongo-indexes', connId: conn.id, database: node.database, mongoCollection: node.mongoCollection }
+          children = [group]
+          preloaded = [{ group, children: result.indexes.map((index, i) => ({
+            id: `${node.id}:index:${String(index.name ?? i)}`, label: `${String(index.name ?? `index ${i + 1}`)} · ${JSON.stringify(index.key ?? {})}`,
+            kind: 'mongo-index', connId: conn.id, database: node.database, mongoCollection: node.mongoCollection
+          })) }]
+        }
       } else if (node.kind === 'schema' && node.schema) {
         const result = await services.withPassword(conn, () => services.request('meta.objects', { conn, schema: node.schema! }))
         const hasMaterializedViews = supportsMaterializedViews(conn.driver)
@@ -140,6 +205,14 @@ export function Explorer({ services, onAddConnection }: Props) {
   }
 
   function openObject(node: TreeNode) {
+    if (node.kind === 'redis-key' && node.connId && node.key && node.databaseIndex !== undefined) {
+      openTab({ kind: 'redis-key', id: `redis-key-tab:${node.connId}:${node.databaseIndex}:${node.key}`, connId: node.connId, databaseIndex: node.databaseIndex, key: node.key, title: node.key })
+      return
+    }
+    if (node.kind === 'mongo-collection' && node.connId && node.database && node.mongoCollection) {
+      openTab({ kind: 'mongo-collection', id: `mongo-tab:${node.connId}:${node.database}:${node.mongoCollection}`, connId: node.connId, database: node.database, collection: node.mongoCollection, title: node.mongoCollection })
+      return
+    }
     if (!node.connId || !node.schema || !node.name || !node.objectKind) return
     if (node.objectKind === 'table') {
       openTab({ kind: 'table', id: `table:${node.connId}:${node.schema}:${node.name}`, connId: node.connId, schema: node.schema, table: node.name, title: node.name })
@@ -152,13 +225,13 @@ export function Explorer({ services, onAddConnection }: Props) {
   async function runMenuAction(action: string, node: TreeNode) {
     setMenu(null)
     const conn = node.connId ? connections.find(item => item.id === node.connId) : undefined
-    if (action === 'new-console' && conn) { newConsole(conn.id); return }
-    if (action === 'open' && node.kind === 'object') { openObject(node); return }
+    if (action === 'new-console' && conn) { conn.driver === 'redis' || conn.driver === 'mongodb' ? newNoSqlConsole(conn.id) : newConsole(conn.id); return }
+    if (action === 'open' && ['object', 'redis-key', 'mongo-collection'].includes(node.kind)) { openObject(node); return }
     if (action === 'ddl' && node.kind === 'object') {
       openTab({ kind: 'ddl', id: `ddl:${node.connId}:${node.schema}:${node.name}:${node.objectKind}`, connId: node.connId!, schema: node.schema!, name: node.name!, objectKind: node.objectKind!, title: `DDL: ${node.name}` }); return
     }
     if (action === 'copy') {
-      const copied = services.copyText(node.name ?? node.label)
+      const copied = services.copyText(node.key ?? node.mongoCollection ?? node.name ?? node.label)
       services.notify(copied ? 'Name copied' : 'Copy failed', copied ? 'info' : 'error')
       return
     }
@@ -195,6 +268,7 @@ export function Explorer({ services, onAddConnection }: Props) {
       <button type="button" class="icon-button" aria-label="Refresh all" title="Refresh all" onClick={() => window.dispatchEvent(new Event('dbx:refresh-explorer'))}>⟳</button>
       <input aria-label="Filter connections and objects" placeholder="Filter" value={filter} onInput={event => setFilter(event.currentTarget.value)} />
     </div>
+    {connections.some(conn => conn.driver === 'redis') && <div class="redis-key-filter"><input aria-label="Redis key glob pattern" placeholder="Redis key glob · *" value={redisKeyPattern} onInput={event => setRedisKeyPattern(event.currentTarget.value || '*')} /><button type="button" onClick={() => setState({})}>Apply</button></div>}
     {connections.length === 0 ? <div class="explorer-empty"><p>No connections yet.</p><button class="primary" disabled={readOnlyDoc.value} onClick={onAddConnection}>Add connection</button></div> :
       <div class="tree" role="tree" aria-label="Connections" onKeyDown={event => {
         const target = event.target as HTMLElement
@@ -259,12 +333,12 @@ function TreeBranch(props: {
   const expanded = Boolean(current.expanded || node.expanded)
   return <div class="tree-branch" key={node.id}>
     <div class="tree-row" role="treeitem" data-node-id={node.id} data-parent-id={props.parentId ?? ''} aria-expanded={expandable ? expanded : undefined} aria-level={props.level} style={{ paddingLeft: `${treeIndentPx(props.level)}px` }} tabIndex={props.focusedId === node.id || props.focusedId === null && node.kind === 'connection' ? 0 : -1}
-      onFocus={() => props.setFocusedId(node.id)} onDblClick={() => { if (node.kind === 'object') props.onOpen(node) }} onKeyDown={event => { if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') { event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect(); props.onContext(new MouseEvent('contextmenu', { clientX: rect.left + 20, clientY: rect.bottom }), node) } }}
+      onFocus={() => props.setFocusedId(node.id)} onDblClick={() => { if (node.kind === 'object' || node.kind === 'redis-key' || node.kind === 'mongo-collection') props.onOpen(node) }} onKeyDown={event => { if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') { event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect(); props.onContext(new MouseEvent('contextmenu', { clientX: rect.left + 20, clientY: rect.bottom }), node) } }}
       onContextMenu={event => props.onContext(event, node)} onClick={event => {
         // Tables and views open on double-click and expand from the caret, so a double-click
         // never flashes their column groups open. Other rows toggle once, ignoring the second click.
         if (event.detail > 1) return
-        if (node.kind === 'object') return
+        if (node.kind === 'object' || node.kind === 'redis-key' || node.kind === 'mongo-index') return
         if (expandable) props.onToggle(node)
       }}>
       <span class="tree-caret" onClick={event => {
@@ -275,6 +349,7 @@ function TreeBranch(props: {
       {node.kind === 'connection' && <span class={`connection-dot ${connectionColor(node.connId)}`} />}
       <span class={`tree-label ${node.kind}`}>{node.label}</span>
       {node.columnType && <span class="tree-column-meta"><span class="tree-column-type">{node.columnType}</span>{node.isPrimaryKey && <span>PK</span>}{node.isForeignKey && <span>FK</span>}</span>}
+      {node.keyType && <span class="tree-column-meta"><span class="tree-column-type">{node.keyType}</span>{node.ttl !== undefined && <span>{node.ttl < 0 ? '∞' : `${node.ttl}s`}</span>}</span>}
       {node.kind === 'connection' && <span class="driver-label">{driverName(node.connId)}</span>}
       {node.kind === 'connection' && props.connState && props.connState !== 'idle' && <span class={`connection-status ${props.connState}`} title={props.connState}>{props.connState === 'connected' ? '●' : props.connState === 'error' ? '!' : '◌'}</span>}
       {node.kind === 'connection' && isReadOnly(node.connId) && <span title="Read only" aria-label="Read only">🔒</span>}
@@ -289,8 +364,10 @@ function filterSchemas(conn: ConnectionConfig, schemas: SchemaInfo[]): SchemaInf
   return schemas.filter(schema => conn.schemas ? conn.schemas.includes(schema.name) : !schema.isSystem)
 }
 function menuItems(node: TreeNode): { action: string; label: string }[] {
-  if (node.kind === 'connection') return [{ action: 'new-console', label: 'New console' }, { action: 'edit', label: 'Edit connection' }, { action: 'schema-filter', label: 'Schema filter' }, { action: 'refresh', label: 'Refresh' }, { action: 'disconnect', label: 'Disconnect' }, { action: 'delete', label: 'Delete connection' }]
+  if (node.kind === 'connection') return [{ action: 'new-console', label: 'New console' }, { action: 'edit', label: 'Edit connection' }, ...(node.connId && ['redis', 'mongodb'].includes(driverName(node.connId)) ? [] : [{ action: 'schema-filter', label: 'Schema filter' }]), { action: 'refresh', label: 'Refresh' }, { action: 'disconnect', label: 'Disconnect' }, { action: 'delete', label: 'Delete connection' }]
   if (node.kind === 'object') return [{ action: 'open', label: node.objectKind === 'table' ? 'Open table' : 'Open DDL' }, { action: 'new-console', label: 'New console' }, { action: 'ddl', label: 'Show DDL' }, { action: 'copy', label: 'Copy name' }, { action: 'refresh', label: 'Refresh' }]
+  if (node.kind === 'redis-key') return [{ action: 'open', label: 'Open key' }, { action: 'copy', label: 'Copy key' }, { action: 'refresh', label: 'Refresh' }]
+  if (node.kind === 'mongo-collection') return [{ action: 'open', label: 'Open collection' }, { action: 'new-console', label: 'New console' }, { action: 'copy', label: 'Copy name' }, { action: 'refresh', label: 'Refresh' }]
   if (node.kind === 'detail') return [{ action: 'copy', label: 'Copy name' }]
   if (node.kind === 'schema') return [{ action: 'new-console', label: 'New console' }, { action: 'copy', label: 'Copy name' }, { action: 'refresh', label: 'Refresh' }]
   return [{ action: 'copy', label: 'Copy name' }, { action: 'refresh', label: 'Refresh' }]
