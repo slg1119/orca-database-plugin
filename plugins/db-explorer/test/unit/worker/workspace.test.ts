@@ -637,3 +637,52 @@ test('open-last copies the file into the focused local workspace and opens it th
     await rm(root, { recursive: true, force: true })
   }
 })
+
+function focusedHost(here: string) {
+  return mockHost({
+    results: {
+      'workspace.readContext': { workspaceId: 'here', branch: 'main', displayName: 'here', terminals: [] },
+      'workspace.list': {
+        workspaces: [{ id: 'here', kind: 'folder', name: 'Here', branch: null, path: here, hostId: 'local' }],
+        truncated: false
+      },
+      'editor.open': { opened: true }
+    }
+  })
+}
+
+test('open-last with no history creates database.orcadb in the focused workspace and opens it', async () => {
+  const here = await mkdtemp(join(tmpdir(), 'dbx-create-here-'))
+  try {
+    const mounted = await mountWorker(worker, { host: focusedHost(here) })
+    try {
+      await mounted.command('open-last')
+      assert.deepEqual(mounted.host.callsOf('editor.open'), [{ workspaceId: 'here', path: 'database.orcadb' }])
+      assert.deepEqual(JSON.parse(await readFile(join(here, 'database.orcadb'), 'utf8')), { format: 1, connections: [] })
+      assert.deepEqual(mounted.host.callsOf('notifications.show'), [])
+      const records = mounted.host.data().storage.lastWorkspaceByWorkspace as Record<string, { path: string }>
+      assert.equal(records.here?.path, join(here, 'database.orcadb'))
+    } finally {
+      await mounted.deactivate()
+    }
+  } finally {
+    await rm(here, { recursive: true, force: true })
+  }
+})
+
+test('open-last with no history opens an existing .orcadb in the focused workspace root without creating one', async () => {
+  const here = await mkdtemp(join(tmpdir(), 'dbx-existing-here-'))
+  try {
+    await writeFile(join(here, 'demo.orcadb'), document)
+    const mounted = await mountWorker(worker, { host: focusedHost(here) })
+    try {
+      await mounted.command('open-last')
+      assert.deepEqual(mounted.host.callsOf('editor.open'), [{ workspaceId: 'here', path: 'demo.orcadb' }])
+      await assert.rejects(readFile(join(here, 'database.orcadb')))
+    } finally {
+      await mounted.deactivate()
+    }
+  } finally {
+    await rm(here, { recursive: true, force: true })
+  }
+})
