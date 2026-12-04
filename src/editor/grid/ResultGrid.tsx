@@ -6,6 +6,7 @@ import type { EditorServices, RequestInput } from '../services.ts'
 import { runExport } from '../export/runExport.ts'
 import type { ExportReadyState } from '../export/runExport.ts'
 import { Grid } from './Grid.tsx'
+import { formatRowCount } from '../row-count.ts'
 import type { GridFilterState, GridPage, GridSortState, GridSource } from './types.ts'
 
 export function ResultGrid(props: {
@@ -67,7 +68,7 @@ export function ResultGrid(props: {
     try {
       const result = await runExport(props.services, input, `${sqlTableName.trim() || 'result'}.${format === 'markdown' ? 'md' : format === 'sql' ? 'sql' : format}`)
       if (result.state === 'ready') setReadyExport(result)
-      else if (result.state === 'saved') props.services.notify(`Exported ${result.rows.toLocaleString()} rows${result.truncated ? ' (truncated)' : ''}`)
+      else if (result.state === 'saved') props.services.notify(`Exported ${formatRowCount(result.rows)}${result.truncated ? ' (truncated)' : ''}`)
     } catch (error) {
       props.services.notify(error instanceof Error ? error.message : String(error), 'error')
     }
@@ -75,14 +76,14 @@ export function ResultGrid(props: {
 
   const toolbar = <>
     <label class="dbx-grid-inline-field"><span>SQL table</span><input value={sqlTableName} aria-label="SQL INSERT table name" onInput={(event: TargetedEvent<HTMLInputElement>) => setSqlTableName(event.currentTarget.value)} /></label>
-    <span class="dbx-result-row-count">{props.rowCount.toLocaleString()} rows buffered</span>
-    {props.truncated && <span class="dbx-result-truncated">truncated at {props.rowCount.toLocaleString()} rows</span>}
+    <span class="dbx-result-row-count">{formatRowCount(props.rowCount, 'buffered')}</span>
+    {props.truncated && <span class="dbx-result-truncated">truncated at {formatRowCount(props.rowCount)}</span>}
     {props.truncated && props.onFetchAll && <button type="button" onClick={props.onFetchAll}>Fetch all</button>}
-    {readyExport && <span class="dbx-export-status">{readyExport.truncated ? `Export ready · ${readyExport.rows.toLocaleString()} rows · truncated` : `Export ready · ${readyExport.rows.toLocaleString()} rows`}</span>}
+    {readyExport && <span class="dbx-export-status">{readyExport.truncated ? `Export ready · ${formatRowCount(readyExport.rows)} · truncated` : `Export ready · ${formatRowCount(readyExport.rows)}`}</span>}
     {readyExport && <button type="button" onClick={() => {
       void readyExport.save().then(result => {
         setReadyExport(null)
-        if (result.state === 'saved') props.services.notify(`Exported ${result.rows.toLocaleString()} rows${result.truncated ? ' (truncated)' : ''}`)
+        if (result.state === 'saved') props.services.notify(`Exported ${formatRowCount(result.rows)}${result.truncated ? ' (truncated)' : ''}`)
       }).catch(error => props.services.notify(error instanceof Error ? error.message : String(error), 'error'))
     }}>Save…</button>}
   </>
