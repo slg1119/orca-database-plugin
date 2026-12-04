@@ -32,10 +32,23 @@ plain `.orcadb` file that can be saved with your project.
 Use the **DB** status-bar button, run **Open last database workspace** from the
 command palette, or press **⌘/Ctrl+Shift+D**. It opens the last database file
 recorded for the workspace you are looking at in a new tab, without switching
-workspaces. If that workspace has no saved file, DB Explorer tries the globally
-last file in the current workspace; if Orca cannot open it there, it switches
-to the workspace containing the file. The fallback search includes local
-workspaces only; remote and WSL workspaces are not included.
+workspaces. If that workspace has no saved file, DB Explorer copies the last
+database file into the root of the current workspace (an identical copy is
+reused, an existing different file is never overwritten) and opens it there,
+because Orca opens only files inside a tab's own workspace. The copy holds
+connections only; passwords are never stored in it. Remote and WSL workspaces
+fall back to switching to the workspace that contains the file.
+
+## Layout and shortcuts
+
+The editor is laid out like an IDE: a toolbar with the connection, schema and
+transaction mode; an activity bar for the explorer and query history; editor
+tabs with breadcrumbs; a result panel under each console; an inspector for the
+selected row, column and table DDL; and a status bar.
+
+- **⌘/Ctrl+K** opens the command palette (tabs, tables, connections, commands).
+- **⌘/Ctrl+Shift+W** closes the active inner tab. Orca keeps **⌘/Ctrl+W** for
+  closing the whole Orca tab; the inner tabs come back when you reopen the file.
 
 ## Sidebar panel
 
