@@ -1,9 +1,9 @@
 # DB Explorer
 
-DB Explorer is a DataGrip-like database browser for PostgreSQL, MySQL, and
-Oracle. It opens a `.orcadb` workspace in Orca with a schema explorer, SQL
-consoles, paged result grids, table tabs, DDL views, and CSV, JSON, SQL INSERT,
-and Markdown export.
+DB Explorer is a database browser for PostgreSQL, MySQL, and Oracle. It opens
+a `.orcadb` workspace in Orca with a schema explorer, SQL consoles, paged
+result grids, table tabs, DDL views, and CSV, JSON, SQL INSERT, and Markdown
+export.
 
 ## Install and create a workspace
 
