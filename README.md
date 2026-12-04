@@ -1,21 +1,136 @@
-# DB Explorer
+<p align="center">
+  <img src="assets/icon.png" width="96" height="96" alt="DB Explorer icon">
+</p>
 
-DB Explorer is a database browser for PostgreSQL, MySQL, and Oracle. It opens
-a `.orcadb` workspace in Orca with a schema explorer, SQL consoles, paged
-result grids, table tabs, DDL views, and CSV, JSON, SQL INSERT, and Markdown
-export.
+<h1 align="center">DB Explorer</h1>
 
-## Install and create a workspace
+<p align="center">
+  <strong>PostgreSQL · MySQL · Oracle, inside Orca.</strong><br>
+  Schema tree, SQL consoles, result grids and a row inspector in one Orca tab.
+</p>
 
-Install the latest release from GitHub:
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#shortcuts">Shortcuts</a> ·
+  <a href="#connections-and-credentials">Credentials</a> ·
+  <a href="#development">Development</a>
+</p>
+
+<p align="center">
+  <img src="assets/cover.png" alt="DB Explorer in Orca: a schema tree, SQL console, result grid and row inspector">
+</p>
+
+## Install
 
 ```sh
 orca plugin install slg1119/orca-database-plugin
 ```
 
-DB Explorer runs its own Node.js worker to reach your databases, so Orca asks
-for approval first and prints the exact `--approve <fingerprint>` command to
-run. To work on the plugin itself, load a checkout as a development folder:
+DB Explorer runs its own Node.js worker to reach your databases, so Orca shows what it can
+access and asks you to approve it first. Then:
+
+1. In Orca, choose **New file → New database workspace**, or click the **DB** button in the
+   status bar.
+2. Add a connection, enter your user and password, and press **Test connection**.
+3. Expand the tree, double-click a table, or right-click a connection → **New console**.
+
+The workspace is a plain `.orcadb` file. It holds connection settings only, so it can be
+committed and shared with your team.
+
+## Features
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/screenshots/table-dark.png" alt="Schema tree, users table grid and row inspector"></td>
+    <td width="50%"><img src="assets/screenshots/console-dark.png" alt="SQL console with results, selected cells counted and recent queries"></td>
+  </tr>
+  <tr>
+    <td><b>Browse</b>: schemas, tables, views, columns, indexes and foreign keys. Open a table to
+    page through it with column filters, sorting and a <code>WHERE</code> filter.</td>
+    <td><b>Query</b>: SQL consoles with completion, statement-at-cursor or whole-script runs,
+    cancel, error positions, multiple result tabs, and query history.</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/screenshots/palette-light.png" alt="Command palette searching tables and commands"></td>
+    <td width="50%"><img src="assets/screenshots/connection-light.png" alt="Connection form with shared and personal settings"></td>
+  </tr>
+  <tr>
+    <td><b>Navigate</b>: the <kbd>⌘K</kbd> palette jumps to tabs, tables, views, connections,
+    recent queries and commands. Follows Orca's light and dark themes.</td>
+    <td><b>Connect</b>: TLS from <code>disable</code> to <code>verify-full</code>, SSH tunnels
+    (agent, key or password), read-only connections, and per-connection colors.</td>
+  </tr>
+</table>
+
+**Also included**
+
+- **Row inspector**: every column of the selected row with its type, plus column details and
+  table DDL.
+- **Grid tools**: select cells to see count, sum, average, min and max, copy as TSV, switch between value and
+  record views, and export to CSV, JSON, SQL `INSERT` or Markdown.
+- **Safety**: dangerous statements ask for confirmation, and read-only connections reject
+  writes.
+- **Sidebar panel**: **DB Explorer** in Orca's right sidebar gives you a connection list, a quick
+  SQL editor and a results grid next to your terminals.
+- **DB button**: <kbd>⌘⇧D</kbd> or the status-bar **DB** button opens the workspace's database
+  file in a new tab.
+
+## Shortcuts
+
+| Action | macOS | Windows / Linux |
+| --- | --- | --- |
+| Run the statement at the cursor | <kbd>⌘</kbd> <kbd>Enter</kbd> | <kbd>Ctrl</kbd> <kbd>Enter</kbd> |
+| Run the whole script | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>Enter</kbd> | <kbd>Shift</kbd> <kbd>Ctrl</kbd> <kbd>Enter</kbd> |
+| Cancel the running query | <kbd>Esc</kbd> | <kbd>Esc</kbd> |
+| Command palette | <kbd>⌘</kbd> <kbd>K</kbd> | <kbd>Ctrl</kbd> <kbd>K</kbd> |
+| Close the active inner tab | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>W</kbd> | <kbd>Shift</kbd> <kbd>Ctrl</kbd> <kbd>W</kbd> |
+| Copy the selected cells | <kbd>⌘</kbd> <kbd>C</kbd> | <kbd>Ctrl</kbd> <kbd>C</kbd> |
+| Open the database workspace | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>D</kbd> | <kbd>Shift</kbd> <kbd>Ctrl</kbd> <kbd>D</kbd> |
+| Save the workspace file | <kbd>⌘</kbd> <kbd>S</kbd> | <kbd>Ctrl</kbd> <kbd>S</kbd> |
+
+Orca keeps <kbd>⌘W</kbd> for closing the whole Orca tab. Your inner tabs come back when you
+reopen the file.
+
+## Connections and credentials
+
+| Saved in the `.orcadb` file (safe to commit) | Kept only on your machine |
+| --- | --- |
+| Name, driver, host, port, database or service | Database user |
+| Color, read-only flag, schema filter | Password (OS keychain when available) |
+| TLS mode | CA certificate or Oracle wallet path |
+| SSH host and port | SSH user, auth method, key path, password or passphrase |
+
+Each teammate enters their own user and password once. If authentication fails because no
+user is set, DB Explorer says so instead of trying to log in as your OS account.
+
+## Opening the workspace from the DB button
+
+Orca opens only files inside the workspace a tab belongs to. The **DB** button picks a file in
+this order:
+
+1. The database file recorded for the current workspace.
+2. Otherwise, the last database file you opened, copied into the current workspace root.
+   An identical copy is reused, and a different file with the same name is never overwritten.
+3. Otherwise, a `.orcadb` file already in the workspace root, or a new empty
+   `database.orcadb`.
+
+Remote and WSL workspaces switch to the workspace that holds the file instead.
+
+## Limits
+
+- Result and table tabs page 200 rows at a time. The console row limit is 100, 500, 1,000 or
+  5,000; **Fetch all** stops at 100,000 rows.
+- Exports stop at 100,000 rows or 64 MiB. A SQL script can be up to 64 KiB.
+- Oracle Thin returns console temporal values with millisecond precision. Values with a time
+  zone are normalized to UTC; table tabs read temporal values as text at full precision.
+- Oracle Thin cancellation can wait for `DBMS_SESSION.SLEEP` to finish.
+- MySQL does not report a syntax-error position, so the editor cannot mark the failing
+  character.
+
+## Development
+
+Requires Node.js 22.18 or newer and the Orca CLI.
 
 ```sh
 npm ci
@@ -24,99 +139,17 @@ npm run build
 orca plugin dev load .
 ```
 
-In Orca, choose **New file → New database workspace**. The workspace is a
-plain `.orcadb` file that can be saved with your project.
+| Command | What it does |
+| --- | --- |
+| `npm run typecheck` | Type-checks the worker, editor and panel |
+| `npm test` | Unit and driver tests |
+| `npm run build:dev` | Builds `editor/dev.html` with a mock worker for the browser |
+| `npm run it:up` then `DB_IT=1 npm run test:it` | Integration tests against real databases |
+| `npm run it:down` | Stops the test databases |
 
-## Reopen the last workspace
-
-Use the **DB** status-bar button, run **Open last database workspace** from the
-command palette, or press **⌘/Ctrl+Shift+D**. It opens the last database file
-recorded for the workspace you are looking at in a new tab, without switching
-workspaces. If that workspace has no saved file, DB Explorer copies the last
-database file into the root of the current workspace (an identical copy is
-reused, an existing different file is never overwritten) and opens it there,
-because Orca opens only files inside a tab's own workspace. The copy holds
-connections only; passwords are never stored in it. Remote and WSL workspaces
-fall back to switching to the workspace that contains the file. With no recorded
-file at all, it opens a `.orcadb` file from the current workspace root, or creates
-an empty `database.orcadb` there.
-
-## Layout and shortcuts
-
-The editor is laid out like an IDE: a toolbar with the connection, schema and
-transaction mode; an activity bar for the explorer and query history; editor
-tabs with breadcrumbs; a result panel under each console; an inspector for the
-selected row, column and table DDL; and a status bar.
-
-- **⌘/Ctrl+K** opens the command palette (tabs, tables, connections, commands).
-- **⌘/Ctrl+Shift+W** closes the active inner tab. Orca keeps **⌘/Ctrl+W** for
-  closing the whole Orca tab; the inner tabs come back when you reopen the file.
-
-## Sidebar panel
-
-Open the **DB Explorer** panel from Orca's right sidebar for a compact connection
-list, quick SQL editor, and results grid. The panel uses connections from the
-last opened `.orcadb` workspace; use **Open workspace** to switch to the full
-editor tab.
-
-## Saving
-
-Workspace changes are sent to the Orca tab immediately. Save with **⌘/Ctrl+S**
-or turn on Orca's autosave. Credentials never go into the workspace file.
-
-## Connections and credentials
-
-Connection details stored in the workspace are safe to commit: they include
-the database host, port, name or service, TLS mode, SSH host and port, and
-optional schema filter. User names, passwords, CA or wallet paths, and SSH
-user, key path, and authentication details stay in that user's Orca storage.
-Passwords and SSH secrets use the operating system keychain when available.
-
-Connections can be marked read-only. TLS supports disabled, required,
-certificate verification, and full host verification modes. SSH connections
-use a local port-forward and support the SSH agent, a private key, or a
-password. TLS and SSH credentials remain local to each machine.
-
-## SQL and results
-
-- Run the statement at the cursor with **⌘/Ctrl+Enter**; run the whole script
-  with **Shift+⌘/Ctrl+Enter**. Press **Escape** to cancel a running query.
-- Result and table tabs page 200 rows at a time. The console row limit defaults
-  to 500 and can be set to 100, 500, 1,000, or 5,000; **Fetch all** is capped
-  at 100,000 rows.
-- Select cells in a grid and press **⌘/Ctrl+C** to copy them as TSV. Grid
-  exports are capped at 100,000 rows and 64 MiB.
-- SQL scripts are limited to 64 KiB. Dangerous statements require confirmation,
-  and read-only connections reject writes.
-
-## Known limitations
-
-- Oracle Thin console temporal values have millisecond precision. Timestamp
-  values with a time zone are normalized to UTC; timezone-naive values retain
-  their date and time fields. Table tabs read temporal values as text from
-  Oracle, preserving the database's available precision.
-- Oracle Thin cancellation can wait for `DBMS_SESSION.SLEEP` to finish before
-  the query returns.
-- MySQL does not report a syntax-error position, so the editor cannot mark the
-  failing character for those errors.
-
-## Development
-
-Requires Node.js 22.18 or newer and the Orca CLI. From this directory:
-
-```sh
-npm run typecheck
-npm test
-npm run build
-npm run build:dev
-npm run it:up
-DB_IT=1 npm run test:it
-```
-
-The `--dev` build creates `editor/dev.html` with a browser mock worker. The
-integration tests use PostgreSQL on port 55432, MySQL on 53306, Oracle on 51521,
-and SSH on 52222; stop the test services with `npm run it:down`.
+The integration tests use PostgreSQL on port 55432, MySQL on 53306, Oracle on 51521 and SSH
+on 52222.
 
 ## License
 
-MIT. Bundled dependency licenses are generated in `THIRD_PARTY_NOTICES.txt`.
+MIT. Licenses of bundled dependencies are listed in `THIRD_PARTY_NOTICES.txt`.
