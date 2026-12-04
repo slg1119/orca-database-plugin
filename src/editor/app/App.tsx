@@ -19,6 +19,14 @@ export function App() {
     openTab({ kind: 'connection', id: `connection:${conn.id}`, connId: conn.id, title: `Connection: ${conn.name}` })
   }
 
+  function closeAndFocus(id: string) {
+    closeTab(id)
+    requestAnimationFrame(() => {
+      const nextTab = activeTabId.value
+      document.getElementById(nextTab ? `tab-${nextTab}` : 'tab-add')?.focus()
+    })
+  }
+
   function renderTab(tab: TabState) {
     if (tab.kind === 'connection' && !tab.connId) {
       return <div class="empty-view"><h1>New connection</h1><button class="primary" onClick={addConnection}>Create connection</button></div>
@@ -36,14 +44,13 @@ export function App() {
     <pre>{docError.value}</pre>
   </main>
 
-  const active = tabs.value.find(tab => tab.id === activeTabId.value)
   return <div class="app-shell">
     <header class="app-header">
       <div class="brand-mark">DB</div><div class="brand-title"><strong>DB Explorer</strong><span>{connections.length} {connections.length === 1 ? 'connection' : 'connections'}</span></div>
       {readOnlyDoc.value && <span class="readonly-banner">Document is read only</span>}
       <button type="button" class="header-add" disabled={readOnlyDoc.value} onClick={addConnection}>＋ Add connection</button>
     </header>
-    {connections.length === 0 ? <main class="welcome-state">
+    {connections.length === 0 && tabs.value.length === 0 ? <main class="welcome-state">
       <div class="welcome-art"><span>⌘</span><i>▧</i></div>
       <p class="eyebrow">A DATABASE WORKSPACE</p><h1>Bring your databases together.</h1>
       <p>Add a PostgreSQL, MySQL, or Oracle connection to browse schemas, tables, and database objects.</p>
@@ -53,17 +60,19 @@ export function App() {
       <div class="editor-workspace">
         <div class="tab-strip" role="tablist" aria-label="Open database views">
           <div class="tab-list-scroll">
-            {tabs.value.map(tab => <div class={`tab-chip ${activeTabId.value === tab.id ? 'active' : ''}`} key={tab.id} role="presentation" onAuxClick={event => { if (event.button === 1) closeTab(tab.id) }}>
-              <button type="button" role="tab" aria-selected={activeTabId.value === tab.id} onClick={() => { activeTabId.value = tab.id }} title={tab.title}>
+            {tabs.value.map(tab => <div class={`tab-chip ${activeTabId.value === tab.id ? 'active' : ''}`} key={tab.id} role="presentation" onAuxClick={event => { if (event.button === 1) { event.preventDefault(); closeAndFocus(tab.id) } }}>
+              <button type="button" id={`tab-${tab.id}`} role="tab" aria-controls={`panel-${tab.id}`} aria-selected={activeTabId.value === tab.id} onClick={() => { activeTabId.value = tab.id }} title={tab.title}>
                 <span class="tab-kind">{tab.kind === 'console' ? '›_' : tab.kind === 'table' ? '▦' : tab.kind === 'ddl' ? '{ }' : '⚙'}</span>{tab.title}
               </button>
-              <button class="tab-close" type="button" aria-label={`Close ${tab.title}`} onClick={() => closeTab(tab.id)}>×</button>
+              <button class="tab-close" type="button" aria-label={`Close ${tab.title}`} onClick={event => { event.stopPropagation(); closeAndFocus(tab.id) }}>×</button>
             </div>)}
           </div>
-          {connections.length > 0 && <button class="icon-button tab-add" type="button" aria-label="Add connection" title="Add connection" onClick={addConnection} disabled={readOnlyDoc.value}>＋</button>}
+          {connections.length > 0 && <button id="tab-add" class="icon-button tab-add" type="button" aria-label="Add connection" title="Add connection" onClick={addConnection} disabled={readOnlyDoc.value}>＋</button>}
         </div>
         <main class="tab-content">
-          {active ? renderTab(active) : <div class="empty-view"><div class="empty-glyph">◈</div><h1>Choose a database object</h1><p>Open a table, view its DDL, or start a console from the explorer.</p><button type="button" onClick={() => addConnection()} disabled={readOnlyDoc.value}>Add another connection</button></div>}
+          {tabs.value.length > 0
+            ? tabs.value.map(tab => <div class="tab-panel" id={`panel-${tab.id}`} key={tab.id} role="tabpanel" aria-labelledby={`tab-${tab.id}`} hidden={activeTabId.value !== tab.id}>{renderTab(tab)}</div>)
+            : <div class="tab-panel"><div class="empty-view"><div class="empty-glyph">◈</div><h1>Choose a database object</h1><p>Open a table, view its DDL, or start a console from the explorer.</p><button type="button" onClick={addConnection} disabled={readOnlyDoc.value}>Add another connection</button></div></div>}
         </main>
       </div>
     </div>}
