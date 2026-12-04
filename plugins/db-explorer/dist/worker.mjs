@@ -1,14 +1,14 @@
 import { createRequire as __cr } from 'node:module'; import { fileURLToPath as __fu } from 'node:url'; import { dirname as __dn } from 'node:path'; const require = __cr(import.meta.url); const __filename = __fu(import.meta.url); const __dirname = __dn(__filename);
 import {
+  sanitizeMongoUri
+} from "./chunks/chunk-45RXX2QE.mjs";
+import {
   classify,
   isDangerous,
   isSpace,
   scanToken,
   unlocksWrites
 } from "./chunks/chunk-DQZWPRBC.mjs";
-import {
-  sanitizeMongoUri
-} from "./chunks/chunk-45RXX2QE.mjs";
 import "./chunks/chunk-VYXSVFKB.mjs";
 
 // src/shared/protocol.ts
@@ -1303,7 +1303,7 @@ async function loadDriver(id) {
         module = await import("./chunks/pg-E66BORX5.mjs");
         break;
       case "mysql":
-        module = await import("./chunks/mysql-GTYYZEV7.mjs");
+        module = await import("./chunks/mysql-N3T6JOZI.mjs");
         break;
       case "oracle":
         module = await import("./chunks/oracle-PFM6SIK2.mjs");
@@ -1312,7 +1312,7 @@ async function loadDriver(id) {
         module = await import("./chunks/sqlite-PSAK2EUK.mjs");
         break;
       case "sqlserver":
-        module = await import("./chunks/sqlserver-OYO67AMD.mjs");
+        module = await import("./chunks/sqlserver-3TR7FWFW.mjs");
         break;
       case "clickhouse":
         module = await import("./chunks/clickhouse-ABFLFNBC.mjs");
@@ -1333,11 +1333,11 @@ async function loadDriver(id) {
 async function loadNoSqlDriver(id) {
   switch (id) {
     case "redis": {
-      const module = await import("./chunks/redis-driver-A7KGEXDV.mjs");
+      const module = await import("./chunks/redis-driver-DM6NSX4A.mjs");
       return { id, open: module.openRedis, describeError: module.describeRedisError };
     }
     case "mongodb": {
-      const module = await import("./chunks/mongodb-driver-BLPITQG4.mjs");
+      const module = await import("./chunks/mongodb-driver-WOMAL3TA.mjs");
       return { id, open: module.openMongo, describeError: module.describeMongoError };
     }
   }
@@ -3185,7 +3185,7 @@ var SessionManager = class {
         hasUser: true
       };
     }
-    if (typeof conn.host !== "string" || !conn.host || typeof conn.port !== "number" || !Number.isInteger(conn.port)) {
+    if (typeof conn.host !== "string" || !conn.host && !uriOnlyMongo || typeof conn.port !== "number" || !Number.isInteger(conn.port)) {
       throw appError("invalid", "Connection settings are incomplete");
     }
     const configuredHost = conn.host;
