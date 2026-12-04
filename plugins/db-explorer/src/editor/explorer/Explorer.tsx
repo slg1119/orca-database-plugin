@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'preact/hooks'
 import type { ConnectionConfig, ObjectKind, SchemaInfo } from '../../shared/model.ts'
 import { doc, readOnlyDoc, updateDoc } from '../store/doc.ts'
+import { unsupportedConnections } from '../../shared/orcadb.ts'
 import { newConsole, openTab, type TabState } from '../store/tabs.ts'
 import type { EditorServices } from '../services.ts'
 import { activeActivity, explorerSnapshot, openHistoryQuery, queryHistoryByConnection, sidebarExpanded } from '../shell/state.ts'
@@ -219,6 +220,12 @@ export function Explorer({ services, onAddConnection }: Props) {
       }}>
         {visibleRoots.map(node => <TreeBranch key={node.id} node={node} state={state} level={1} parentId={null} connState={node.kind === 'connection' ? connectionStatus(node.connId ?? '') : undefined} onToggle={toggle} onOpen={openObject} onContext={(event, node) => { event.preventDefault(); setMenu({ x: event.clientX, y: event.clientY, node }) }} onRetry={load} focusedId={focusedId} setFocusedId={setFocusedId} />)}
       </div>}
+    {(() => {
+      const unsupported = unsupportedConnections(doc.value)
+      if (!unsupported.length) return null
+      const names = unsupported.map(item => `${String(item.name)} (${String(item.driver)})`).join(', ')
+      return <p class="explorer-notice" role="note">{unsupported.length === 1 ? '1 connection needs' : `${unsupported.length} connections need`} a newer DB Explorer: {names}. It stays in the file unchanged.</p>
+    })()}
     <section class="recent-query-section">
       <button type="button" class="recent-query-heading" aria-expanded={recentOpen} onClick={() => setRecentOpen(value => !value)}><span>RECENT QUERIES</span><span aria-hidden="true">{recentOpen ? '▾' : '▸'}</span></button>
       {recentOpen && (recentQueries.length ? recentQueries.map((entry, index) => <button key={`${entry.conn.id}:${entry.at}:${index}`} type="button" class="recent-query" title={entry.sql} onClick={() => openRecentQuery(entry.conn.id, entry.sql)}><span>{entry.sql.replace(/\s+/g, ' ').trim().slice(0, 40) || '(empty query)'}</span><time>{relativeTime(entry.at)}</time></button>) : <div class="recent-query-empty">No recent queries</div>)}
