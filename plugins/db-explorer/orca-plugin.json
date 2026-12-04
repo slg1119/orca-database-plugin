@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "db-explorer",
   "name": "DB Explorer",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "execution": "trusted-worker",
   "description": "Browse and query PostgreSQL, MySQL and Oracle databases in an Orca tab: schema tree, SQL consoles, result grid, TLS and SSH tunnels.",
   "license": "MIT",
