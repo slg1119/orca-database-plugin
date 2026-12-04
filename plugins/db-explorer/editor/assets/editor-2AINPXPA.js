@@ -25163,6 +25163,9 @@ var PageCache = class {
     this.pages.clear();
     this.pending.clear();
   }
+  hasPage(pageIndex) {
+    return Number.isSafeInteger(pageIndex) && pageIndex >= 0 && this.pages.has(pageIndex);
+  }
   getPage(pageIndex) {
     if (!Number.isSafeInteger(pageIndex) || pageIndex < 0) return Promise.reject(new RangeError("pageIndex must be a non-negative integer"));
     const cached = this.pages.get(pageIndex);
@@ -25218,6 +25221,17 @@ var PageCache = class {
     return rows;
   }
 };
+function missingVisiblePages(cache, startRow, endRow, rowCount, hasMore, overscan2, pageSize = LIMITS.pageRows) {
+  if (rowCount <= 0 || endRow <= startRow) return [];
+  const pages = /* @__PURE__ */ new Set();
+  const firstPage = Math.floor(Math.max(0, startRow) / pageSize);
+  const lastPage = Math.floor(Math.max(startRow, endRow - 1) / pageSize);
+  for (let page = firstPage; page <= lastPage; page++) pages.add(page);
+  if (hasMore && endRow >= rowCount - overscan2) {
+    pages.add(Math.floor(Math.max(0, rowCount - 1) / pageSize) + 1);
+  }
+  return [...pages].filter((page) => !cache.hasPage(page));
+}
 function createSelection() {
   return { anchor: null, focus: null, rowAnchor: null, rowFocus: null, allLoaded: false, allLoadedRows: null };
 }
@@ -25695,15 +25709,10 @@ function Grid(props) {
   const visibleCount = Math.ceil(viewport.height / rowHeight) + overscan * 2;
   const endRow = Math.min(rowCount, startRow + visibleCount);
   A2(() => {
-    if (rowCount === 0) return;
-    const firstPage = Math.floor(startRow / LIMITS.pageRows);
-    const lastPage = Math.floor(Math.max(startRow, endRow - 1) / LIMITS.pageRows);
-    for (let page = firstPage; page <= lastPage; page++) void requestPage(page);
-    if (pageState.hasMore && rowCount > 0 && endRow >= rowCount - overscan) {
-      const nextPage = Math.floor(Math.max(0, rowCount - 1) / LIMITS.pageRows) + 1;
-      void requestPage(nextPage);
+    for (const page of missingVisiblePages(cache, startRow, endRow, rowCount, pageState.hasMore, overscan)) {
+      void requestPage(page);
     }
-  }, [endRow, loadedRevision, pageState.hasMore, requestPage, rowCount, startRow]);
+  }, [cache, endRow, loadedRevision, pageState.hasMore, requestPage, rowCount, startRow]);
   A2(() => {
     if (!widths.length && rows.size) {
       const firstRows = [...rows.entries()].sort(([a5], [b4]) => a5 - b4).slice(0, 30).map(([, row]) => row);
