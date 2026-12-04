@@ -994,10 +994,18 @@ input[type=checkbox] {
   background: var(--dbx-surface-soft);
 }
 .tree-caret {
-  width: 12px;
+  width: 18px;
+  margin: 0 -3px;
   color: var(--dbx-muted);
   text-align: center;
-  flex: 0 0 12px;
+  flex: 0 0 18px;
+  border-radius: 4px;
+  cursor: pointer;
+  line-height: 18px;
+}
+.tree-caret:hover {
+  color: var(--dbx-fg);
+  background: color-mix(in srgb, var(--dbx-fg) 10%, transparent);
 }
 .tree-label {
   min-width: 0;
@@ -2626,6 +2634,6 @@ kbd {
 </head>
 <body>
 <div id="root"></div>
-<script type="module" src="assets/editor-GKUBNVSD.js"></script>
+<script type="module" src="assets/editor-SYEHZNZO.js"></script>
 </body>
 </html>

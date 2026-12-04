@@ -2793,7 +2793,7 @@ var SessionManager = class {
 };
 
 // src/worker/index.ts
-var VERSION = "1.2.3";
+var VERSION = "1.2.4";
 var currentContext;
 function activate(orca) {
   const credentials = createCredentials(orca);

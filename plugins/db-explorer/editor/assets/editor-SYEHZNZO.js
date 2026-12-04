@@ -2242,7 +2242,9 @@ function TreeBranch(props) {
         style: { paddingLeft: `${treeIndentPx(props.level)}px` },
         tabIndex: props.focusedId === node.id || props.focusedId === null && node.kind === "connection" ? 0 : -1,
         onFocus: () => props.setFocusedId(node.id),
-        onDblClick: () => node.kind === "object" ? props.onOpen(node) : props.onToggle(node),
+        onDblClick: () => {
+          if (node.kind === "object") props.onOpen(node);
+        },
         onKeyDown: (event) => {
           if (event.key === "ContextMenu" || event.shiftKey && event.key === "F10") {
             event.preventDefault();
@@ -2251,9 +2253,17 @@ function TreeBranch(props) {
           }
         },
         onContextMenu: (event) => props.onContext(event, node),
-        onClick: () => expandable ? props.onToggle(node) : node.kind === "object" ? props.onOpen(node) : void 0,
+        onClick: (event) => {
+          if (event.detail > 1) return;
+          if (node.kind === "object") return;
+          if (expandable) props.onToggle(node);
+        },
         children: [
-          /* @__PURE__ */ a4("span", { class: "tree-caret", children: expandable ? expanded ? "\u25BE" : "\u25B8" : "\xB7" }),
+          /* @__PURE__ */ a4("span", { class: "tree-caret", onClick: (event) => {
+            if (node.kind !== "object" || !expandable) return;
+            event.stopPropagation();
+            if (event.detail <= 1) props.onToggle(node);
+          }, children: expandable ? expanded ? "\u25BE" : "\u25B8" : "\xB7" }),
           node.kind === "connection" && /* @__PURE__ */ a4("span", { class: `connection-dot ${connectionColor(node.connId)}` }),
           /* @__PURE__ */ a4("span", { class: `tree-label ${node.kind}`, children: node.label }),
           node.columnType && /* @__PURE__ */ a4("span", { class: "tree-column-meta", children: [

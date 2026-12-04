@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "db-explorer",
   "name": "DB Explorer",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "execution": "trusted-worker",
   "description": "Browse and query PostgreSQL, MySQL and Oracle databases in an Orca tab or quick sidebar panel.",
   "author": {
