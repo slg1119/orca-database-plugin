@@ -249,6 +249,17 @@ describe('PostgreSQL real database', { skip: process.env.DB_IT !== '1' }, () => 
     }
   })
 
+  test('RESET ALL keeps the PostgreSQL read-only startup default', async () => {
+    const readOnly = await pg.open({ ...target, readOnly: true })
+    try {
+      await readOnly.execute('RESET ALL', { maxRows: 1 })
+      await assert.rejects(readOnly.execute('INSERT INTO dbx_pg_it.parent VALUES (5)', { maxRows: 1 }),
+        (error: unknown) => /read-only transaction/i.test(pg.describeError(error).message))
+    } finally {
+      await readOnly.close()
+    }
+  })
+
   test('meta session statement timeout applies and remains usable', async () => {
     const meta = await pg.open({ ...target, purpose: 'meta', statementTimeoutMs: 100 })
     try {
