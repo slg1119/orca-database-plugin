@@ -39,3 +39,14 @@ test('manifest preserves the existing new database workspace contribution', asyn
     icon: 'assets/icon.png'
   }])
 })
+
+test('manifest contributes the DB Explorer HTML sidebar panel', async () => {
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
+  assert.deepEqual(manifest.contributes.panels, [{
+    id: 'db',
+    title: 'DB Explorer',
+    icon: 'database',
+    entry: 'panel/index.html',
+    ui: 'html'
+  }])
+})
