@@ -5,6 +5,7 @@ import type { GridPage, GridSource } from '../../../../src/editor/grid/types.ts'
 import {
   PageCache,
   aggregateSelection,
+  aggregateSelectionFromMap,
   cycleSort,
   createSelection,
   estimateColumnWidths,
@@ -14,7 +15,8 @@ import {
   selectCell,
   selectRow,
   selectAllLoaded,
-  selectionToTsv
+  selectionToTsv,
+  selectionToTsvFromMap
 } from '../../../../src/editor/grid/gridLogic.ts'
 
 function source(rows: Cell[][], calls: number[] = []): GridSource {
@@ -64,6 +66,7 @@ test('selection model supports rectangles, row ranges, and all loaded rows', () 
   const rowSelection = selectRow(selectRow(createSelection(), 2), 5, true)
   assert.deepEqual(selectedRows(rowSelection, 8), [2, 3, 4, 5])
   assert.deepEqual(selectedRows(selectAllLoaded(createSelection()), 4), [0, 1, 2, 3])
+  assert.deepEqual(selectedRows(selectAllLoaded(createSelection(), [0, 3]), 8), [0, 3])
 })
 
 test('selection TSV includes only selected cells and can add column names', () => {
@@ -73,10 +76,27 @@ test('selection TSV includes only selected cells and can add column names', () =
   assert.equal(selectionToTsv(rows, selection, [{ name: 'name', type: 'text' }, { name: 'note', type: 'text' }], true), 'name\tnote\none\t"a\tb"\ntwo\tNULL')
 })
 
+test('sparse page selections copy and aggregate without a dense row buffer', () => {
+  const selection = selectAllLoaded(createSelection(), [0, 199])
+  const rows = new Map<number, Cell[]>([[0, ['0.10']], [199, ['0.20']]])
+  const columns = [{ name: 'amount', type: 'numeric' }]
+  assert.equal(selectionToTsvFromMap(rows, selection, 200, columns), '0.10\n0.20')
+  assert.deepEqual(aggregateSelectionFromMap(rows, selection, 200, 1), {
+    count: 2, numericCount: 2, loadedCount: 2, partial: false, sum: '0.3', average: '0.15', min: '0.1', max: '0.2'
+  })
+})
+
 test('selection aggregate sums decimal values without floating point drift', () => {
   const selection = selectCell(selectCell(createSelection(), 0, 0), 2, 0, true)
   assert.deepEqual(aggregateSelection([['0.10'], ['0.20'], ['0.30']], selection), {
     count: 3, numericCount: 3, sum: '0.6', average: '0.2', min: '0.1', max: '0.3'
+  })
+})
+
+test('selection aggregate reports when selected rows are outside the loaded cache', () => {
+  const selection = selectCell(selectCell(createSelection(), 0, 0), 1, 0, true)
+  assert.deepEqual(aggregateSelection([['2'], [null]], selection, new Set([0])), {
+    count: 2, numericCount: 1, sum: '2', average: '2', min: '2', max: '2', loadedCount: 1, partial: true
   })
 })
 
@@ -86,6 +106,12 @@ test('sort cycles asc, desc, none and shift-click adds a secondary sort', () => 
   assert.deepEqual(cycleSort([{ column: 0, dir: 'desc' }], 0), [])
   assert.deepEqual(cycleSort([{ column: 0, dir: 'asc' }], 1, true), [
     { column: 0, dir: 'asc' }, { column: 1, dir: 'asc' }
+  ])
+  assert.deepEqual(cycleSort([{ column: 0, dir: 'asc' }, { column: 1, dir: 'asc' }], 0, true), [
+    { column: 0, dir: 'desc' }, { column: 1, dir: 'asc' }
+  ])
+  assert.deepEqual(cycleSort([{ column: 0, dir: 'desc' }, { column: 1, dir: 'asc' }], 0, true), [
+    { column: 1, dir: 'asc' }
   ])
 })
 
