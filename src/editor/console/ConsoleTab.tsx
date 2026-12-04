@@ -6,6 +6,7 @@ import type { JobState, StatementResult } from '../../shared/protocol.ts'
 import { LIMITS, parseAppError } from '../../shared/protocol.ts'
 import { classify, type Dialect } from '../../shared/sql/index.ts'
 import type { EditorServices } from '../services.ts'
+import { handleConsoleSplitKeydown } from './keyboard.ts'
 import { bindConsoleFlushTriggers, createConsolePersistence, restoreConsole, type ConsoleRecord, type ConsoleStorage } from './persistence.ts'
 import { SqlEditor } from './SqlEditor.tsx'
 import { formatRowCount } from '../row-count.ts'
@@ -443,16 +444,7 @@ export function ConsoleTab(props: {
           if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
         }}
         onPointerCancel={() => { splitDrag.current = null }}
-        onKeyDown={event => {
-          const minimum = minimumSplitPercent()
-          const step = event.shiftKey ? 10 : 2
-          if (event.key === 'ArrowUp') setEditorPercent(editorPercent - step)
-          else if (event.key === 'ArrowDown') setEditorPercent(editorPercent + step)
-          else if (event.key === 'Home') setEditorPercent(minimum)
-          else if (event.key === 'End') setEditorPercent(100 - minimum)
-          else return
-          event.preventDefault()
-        }} />
+        onKeyDown={event => handleConsoleSplitKeydown(event, editorPercent, minimumSplitPercent(), setEditorPercent)} />
 
       <section class="dbx-output-area" aria-label="Query output">
         <nav class="dbx-result-tabs" aria-label="Results">

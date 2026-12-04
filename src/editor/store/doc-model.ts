@@ -8,6 +8,26 @@ export type DocSessionLike<T> = {
   change(value: T): void
   onReplace(handler: (value: T) => void): { dispose(): void }
 }
+export type FlushableDocSessionLike<T> = DocSessionLike<T> & { flush(): Promise<void> }
+
+export type DocFlushHandlers = {
+  onSuccess?(): void
+  onError(error: unknown): void
+}
+
+/** Sends each workspace edit to Orca's editor buffer immediately. */
+export function changeAndFlushDocSession<T>(session: FlushableDocSessionLike<T>, value: T, handlers: DocFlushHandlers): void {
+  session.change(value)
+  void session.flush().then(handlers.onSuccess, handlers.onError)
+}
+
+export function formatDocFlushError(error: unknown): string {
+  const detail = error instanceof Error ? error.message : String(error)
+  const code = typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
+    ? ` (${error.code})`
+    : ''
+  return `Could not sync workspace changes to Orca${code}: ${detail}`
+}
 
 export function decodeDoc(content: DocContent): DocValue {
   if (content.kind !== 'text') return { raw: '', parsed: null, error: 'This editor expects a text .orcadb file' }
