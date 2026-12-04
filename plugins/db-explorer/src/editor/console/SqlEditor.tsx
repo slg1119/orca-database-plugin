@@ -23,6 +23,7 @@ export type SqlEditorProps = {
   onRunStatement(): void
   onRunScript(): void
   onCancel(): boolean
+  onCursorChange?(line: number, column: number): void
 }
 
 export function SqlEditor(props: SqlEditorProps): null {
@@ -63,12 +64,19 @@ export function SqlEditor(props: SqlEditorProps): null {
           ]),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) handlers.current.onChange(update.state.doc.toString())
+            if (update.selectionSet || update.docChanged) {
+              const head = update.state.selection.main.head
+              const line = update.state.doc.lineAt(head)
+              handlers.current.onCursorChange?.(line.number, head - line.from + 1)
+            }
           }),
         ],
       }),
       parent: host,
     })
     props.controller.current = view
+    const initialLine = view.state.doc.lineAt(view.state.selection.main.head)
+    handlers.current.onCursorChange?.(initialLine.number, view.state.selection.main.head - initialLine.from + 1)
     return () => {
       props.controller.current = null
       view.destroy()

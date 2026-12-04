@@ -27,19 +27,15 @@ const themeVariables: Record<'light' | 'dark', Record<string, string>> = {
     '--orca-background': '#ffffff',
     '--orca-foreground': '#20242c',
     '--orca-card': '#ffffff',
-    '--orca-card-foreground': '#20242c',
     '--orca-popover': '#ffffff',
-    '--orca-popover-foreground': '#20242c',
     '--orca-primary': '#315fcb',
     '--orca-primary-foreground': '#ffffff',
     '--orca-secondary': '#f0f2f5',
-    '--orca-secondary-foreground': '#20242c',
     '--orca-muted': '#f3f4f6',
     '--orca-muted-foreground': '#707789',
     '--orca-accent': '#edf0f6',
     '--orca-accent-foreground': '#20242c',
     '--orca-destructive': '#c63636',
-    '--orca-destructive-foreground': '#ffffff',
     '--orca-border': '#d9dde5',
     '--orca-input': '#c5cad4',
     '--orca-ring': '#315fcb',
@@ -49,21 +45,17 @@ const themeVariables: Record<'light' | 'dark', Record<string, string>> = {
   },
   dark: {
     '--orca-background': '#10141c',
-    '--orca-foreground': '#bfbdb6',
+    '--orca-foreground': '#e6e8ed',
     '--orca-card': '#0b0e14',
-    '--orca-card-foreground': '#bfbdb6',
     '--orca-popover': '#141821',
-    '--orca-popover-foreground': '#798192',
     '--orca-primary': '#e6b450',
     '--orca-primary-foreground': '#5d481c',
     '--orca-secondary': '#1f242e',
-    '--orca-secondary-foreground': '#bfbdb6',
     '--orca-muted': '#10141c',
-    '--orca-muted-foreground': '#767e8f',
+    '--orca-muted-foreground': '#a2a8b5',
     '--orca-accent': '#1e242f',
-    '--orca-accent-foreground': '#bfbdb6',
+    '--orca-accent-foreground': '#e6e8ed',
     '--orca-destructive': '#ff6568',
-    '--orca-destructive-foreground': '#450a0a',
     '--orca-border': '#1b1f29',
     '--orca-input': '#5a637833',
     '--orca-ring': '#e6b450',
@@ -194,7 +186,7 @@ themeToggle.id = 'dbx-dev-theme-toggle'
 themeToggle.type = 'button'
 themeToggle.textContent = `Switch to ${colorScheme === 'light' ? 'dark' : 'light'} theme`
 themeToggle.title = 'Development preview theme toggle'
-themeToggle.style.cssText = 'position:fixed;right:14px;top:12px;z-index:1000;min-height:28px;padding:4px 9px;border:1px solid var(--dbx-line);border-radius:6px;background:var(--dbx-surface);color:var(--dbx-fg);font:12px system-ui,sans-serif;cursor:pointer'
+themeToggle.style.cssText = 'position:fixed;right:14px;bottom:34px;z-index:1000;min-height:28px;padding:4px 9px;border:1px solid var(--dbx-line);border-radius:6px;background:var(--dbx-surface);color:var(--dbx-fg);font:12px system-ui,sans-serif;cursor:pointer'
 themeToggle.addEventListener('click', toggleTheme)
 document.body.append(themeToggle)
 window.addEventListener('dbx:fake-event', event => {

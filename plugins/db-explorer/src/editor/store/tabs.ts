@@ -50,11 +50,11 @@ export function closeTab(id: string): void {
   persist()
 }
 
-export function newConsole(connId: string): TabState {
+export function newConsole(connId: string): Extract<TabState, { kind: 'console' }> {
   const bytes = crypto.getRandomValues(new Uint8Array(4))
   const consoleId = 'k-' + Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
   const conn = doc.value.connections.find(item => item.id === connId)
-  const tab: TabState = { kind: 'console', id: `console:${connId}:${consoleId}`, connId, consoleId, title: `Console: ${conn?.name ?? connId}` }
+  const tab: Extract<TabState, { kind: 'console' }> = { kind: 'console', id: `console:${connId}:${consoleId}`, connId, consoleId, title: `Console: ${conn?.name ?? connId}` }
   openTab(tab)
   return tab
 }
