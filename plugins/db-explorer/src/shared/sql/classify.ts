@@ -9,6 +9,15 @@ const transactions = new Set(['BEGIN', 'COMMIT', 'ROLLBACK', 'SAVEPOINT', 'RELEA
 const dml = new Set(['INSERT', 'UPDATE', 'DELETE', 'MERGE'])
 const writes = new Set([...dml, 'REPLACE', 'CALL', 'EXEC', 'EXECUTE', 'DO', 'COPY', 'LOAD'])
 const ddl = new Set(['CREATE', 'ALTER', 'DROP', 'TRUNCATE', 'RENAME', 'GRANT', 'REVOKE', 'COMMENT'])
+const pgReadOnlySettings = new Set([
+  'TRANSACTION_READ_ONLY', 'DEFAULT_TRANSACTION_READ_ONLY',
+  '"TRANSACTION_READ_ONLY"', '"DEFAULT_TRANSACTION_READ_ONLY"'
+])
+const mysqlReadOnlySettings = new Set([
+  'TRANSACTION_READ_ONLY', 'TX_READ_ONLY',
+  '"TRANSACTION_READ_ONLY"', '"TX_READ_ONLY"',
+  '`TRANSACTION_READ_ONLY`', '`TX_READ_ONLY`'
+])
 
 /** Quoted tokens stay whole (including quotes), so their contents cannot match keywords. */
 function tokensOf(text: string, dialect: Dialect): string[] {
@@ -127,23 +136,14 @@ export function isDangerous(text: string, dialect: Dialect): string | null {
   return null
 }
 
-function setsOff(tokens: string[], index: number, allowTo: boolean): boolean {
-  const operator = tokens[index]
-  const value = tokens[index + 1] ?? ''
-  return (operator === '=' || (allowTo && operator === 'TO'))
-    && ['OFF', 'FALSE', '0', "'OFF'", "'FALSE'", "'0'"].includes(value)
-}
-
 function postgresUnlocks(tokens: string[]): boolean {
   if (tokens[0] === 'RESET') {
-    if (['ALL', 'ROLE', 'DEFAULT_TRANSACTION_READ_ONLY', '"DEFAULT_TRANSACTION_READ_ONLY"'].includes(tokens[1] ?? '')) return true
+    if (tokens[1] === 'ALL' || tokens[1] === 'ROLE' || pgReadOnlySettings.has(tokens[1] ?? '')) return true
     if (startsWith(tokens, 'RESET', 'SESSION', 'AUTHORIZATION')) return true
   }
   if (tokens[0] === 'SET') {
     const index = ['SESSION', 'LOCAL'].includes(tokens[1] ?? '') ? 2 : 1
-    if (['DEFAULT_TRANSACTION_READ_ONLY', '"DEFAULT_TRANSACTION_READ_ONLY"'].includes(tokens[index] ?? '')) {
-      return setsOff(tokens, index + 1, true)
-    }
+    if (pgReadOnlySettings.has(tokens[index] ?? '')) return true
   }
   return containsPair(tokens, 'READ', 'WRITE') && (
     startsWith(tokens, 'SET', 'SESSION', 'CHARACTERISTICS', 'AS', 'TRANSACTION')
@@ -161,7 +161,7 @@ function mysqlUnlocks(tokens: string[]): boolean {
       index++
       if (tokens[index] === '.') index++
     }
-    if (tokens[index] === 'TRANSACTION_READ_ONLY') return setsOff(tokens, index + 1, false)
+    if (mysqlReadOnlySettings.has(tokens[index] ?? '')) return true
     if (tokens[index] === 'TRANSACTION') return containsPair(tokens.slice(index + 1), 'READ', 'WRITE')
   }
   return startsWith(tokens, 'START', 'TRANSACTION') && containsPair(tokens, 'READ', 'WRITE')
