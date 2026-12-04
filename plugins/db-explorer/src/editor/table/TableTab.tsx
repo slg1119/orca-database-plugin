@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { JSX, TargetedKeyboardEvent } from 'preact'
-import type { Cell, Column, TableFilter, TableSort, ConnectionConfig } from '../../shared/model.ts'
+import type { Column, TableFilter, TableSort, ConnectionConfig } from '../../shared/model.ts'
 import type { ExportFormat } from '../../shared/protocol.ts'
-import type { EditorServices } from '../services.ts'
+import type { EditorServices, RequestInput } from '../services.ts'
 import { runExport } from '../export/runExport.ts'
 import type { ExportReadyState } from '../export/runExport.ts'
 import { Grid } from '../grid/Grid.tsx'
 import type { GridFilterState, GridPage, GridSortState, GridSource } from '../grid/types.ts'
 
 type CountState = { count: number; exact: boolean } | null
+
 export function TableTab(props: { conn: ConnectionConfig; schema: string; table: string; services: EditorServices }): JSX.Element {
   const [sort, setSort] = useState<GridSortState>([])
   const [filter, setFilter] = useState<GridFilterState>({ columns: {}, search: '' })
@@ -29,6 +30,7 @@ export function TableTab(props: { conn: ConnectionConfig; schema: string; table:
   }), [filter, where])
   const currentCount = useRef<CountState>(count)
   currentCount.current = count
+
   useEffect(() => {
     let active = true
     setCount(null)
@@ -51,31 +53,24 @@ export function TableTab(props: { conn: ConnectionConfig; schema: string; table:
     return {
       columns,
       async load(offset, limit): Promise<GridPage> {
-        const rows: Cell[][] = []
-        let hasMore = true
         try {
-          while (rows.length < limit && hasMore) {
-            const page = await props.services.withPassword(props.conn, () => props.services.request('table.page', {
-              conn: props.conn,
-              schema: props.schema,
-              table: props.table,
-              offset: offset + rows.length,
-              limit: limit - rows.length,
-              sort: tableSort,
-              filter: tableFilter
-            }))
-            columns.splice(0, columns.length, ...page.columns)
-            knownColumns.current = page.columns
-            rows.push(...page.rows)
-            hasMore = page.hasMore
-            if (!page.rows.length) break
-          }
+          const page = await props.services.withPassword(props.conn, () => props.services.request('table.page', {
+            conn: props.conn,
+            schema: props.schema,
+            table: props.table,
+            offset,
+            limit,
+            sort: tableSort,
+            filter: tableFilter
+          }))
+          columns.splice(0, columns.length, ...page.columns)
+          knownColumns.current = page.columns
+          const known = currentCount.current?.exact ? currentCount.current.count : null
+          return { rows: page.rows, total: known, hasMore: page.hasMore }
         } catch (error) {
           if (tableFilter.where) setWhereError(error instanceof Error ? error.message : String(error))
           throw error
         }
-        const known = currentCount.current?.exact ? currentCount.current.count : null
-        return { rows, total: known, hasMore }
       },
       async cell(row, col) {
         const column = columns[col]
@@ -100,7 +95,7 @@ export function TableTab(props: { conn: ConnectionConfig; schema: string; table:
 
   const exportTable = useCallback(async (format: ExportFormat) => {
     setReadyExport(null)
-    const input = {
+    const input: RequestInput<'export.start'> = {
       source: { conn: props.conn, schema: props.schema, table: props.table },
       sort: tableSort,
       filter: tableFilter,
