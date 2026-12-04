@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, mkdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, readdir, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { test } from 'node:test'
@@ -679,6 +679,29 @@ test('open-last with no history opens an existing .orcadb in the focused workspa
       await mounted.command('open-last')
       assert.deepEqual(mounted.host.callsOf('editor.open'), [{ workspaceId: 'here', path: 'demo.orcadb' }])
       await assert.rejects(readFile(join(here, 'database.orcadb')))
+    } finally {
+      await mounted.deactivate()
+    }
+  } finally {
+    await rm(here, { recursive: true, force: true })
+  }
+})
+
+test('panel.workspace without history shows the focused workspace database file without creating one', async () => {
+  const here = await mkdtemp(join(tmpdir(), 'dbx-panel-here-'))
+  try {
+    const mounted = await mountWorker(worker, { host: focusedHost(here) })
+    try {
+      const empty = await mounted.request('panel.workspace' as never, {} as never) as { workspace: unknown }
+      assert.equal(empty.workspace, null)
+      assert.deepEqual(await readdir(here), [])
+
+      await writeFile(join(here, 'team.orcadb'), JSON.stringify({ format: 1, connections: [{ id: 'c-1', name: 'Local', driver: 'postgres', host: 'localhost', port: 5432, database: 'app' }] }))
+      const answer = await mounted.request('panel.workspace' as never, {} as never) as {
+        workspace: { name: string } | null; connections: { id: string }[]
+      }
+      assert.equal(answer.workspace?.name, 'team.orcadb')
+      assert.ok(answer.connections.length > 0)
     } finally {
       await mounted.deactivate()
     }

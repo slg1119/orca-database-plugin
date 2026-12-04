@@ -293,6 +293,32 @@ async function openInFocusedWorkspace(
   }
 }
 
+/**
+ * The database file the sidebar should show for the focused Orca workspace: the one last opened
+ * there, else a `.orcadb` in its root (database.orcadb first). Never creates a file.
+ */
+async function focusedPanelFile(context: WorkerContext, signal?: AbortSignal): Promise<{ path: string; name: string } | undefined> {
+  const { orca } = context
+  try {
+    const options = signal ? { signal } : {}
+    const workspaceId = (await orca.host.call('workspace.readContext', {}, options))?.workspaceId
+    if (!workspaceId) return undefined
+    const history = await readWorkspaceHistory(context)
+    const recorded = history.byWorkspace[workspaceId]
+    if (recorded) return { path: recorded.path, name: recorded.name }
+    const { workspaces } = await orca.host.call('workspace.list', {}, options)
+    const focused = workspaces.find(item => item.id === workspaceId)
+    if (!focused || !isLocalWorkspace(focused)) return undefined
+    const names = (await readdir(focused.path, { withFileTypes: true }))
+      .filter(entry => entry.isFile() && entry.name.toLowerCase().endsWith('.orcadb'))
+      .map(entry => entry.name)
+      .sort((a, b) => (a === NEW_DOCUMENT_NAME ? -1 : b === NEW_DOCUMENT_NAME ? 1 : a.localeCompare(b)))
+    return names[0] ? { path: join(focused.path, names[0]), name: names[0] } : undefined
+  } catch {
+    return undefined
+  }
+}
+
 async function openLastWorkspace(context: WorkerContext, signal: AbortSignal): Promise<void> {
   const { orca } = context
   let focusedWorkspaceId: string | undefined
@@ -423,10 +449,11 @@ export function registerWorkspaceHandlers(context: WorkerContext): void {
   const tooltipState: TooltipState = { current: DEFAULT_TOOLTIP }
   let contextRevision = 0
 
-  orca.panels.handle('panel.workspace', async input => {
+  orca.panels.handle('panel.workspace', async (input, options) => {
     validatePanelInput(input)
-    const last = await orca.storage.get(LAST_WORKSPACE_KEY)
-    if (!isLastWorkspace(last)) return { workspace: null, connections: [] }
+    const stored = await orca.storage.get(LAST_WORKSPACE_KEY)
+    const last = (await focusedPanelFile(context, options?.signal)) ?? (isLastWorkspace(stored) ? stored : undefined)
+    if (!last) return { workspace: null, connections: [] }
 
     const file = await readPanelDocument(last.path)
     if ('error' in file) return { workspace: null, connections: [], error: file.error }
