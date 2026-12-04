@@ -1,6 +1,7 @@
 import { render } from 'preact'
 import { App } from './app/App.tsx'
 import { connectDocSession, decodeDoc, encodeDoc, mergeDoc, type DocSession, type DocValue } from './store/doc.ts'
+import { watchWorkspaceNoteEvents } from './workspace-note.ts'
 
 const root = document.getElementById('root')!
 
@@ -47,7 +48,7 @@ if (typeof orca?.document?.session !== 'function') {
     merge: mergeDoc
   }).then(session => {
     connectDocSession(session as DocSession)
-    noteOpenedWorkspace()
+    watchWorkspaceNoteEvents(noteOpenedWorkspace, document, window)
     const colorScheme = document.documentElement.classList.contains('dark') ? 'dark' : 'light'
     setTheme(colorScheme)
     orca.on('theme', event => setTheme(event.colorScheme))
