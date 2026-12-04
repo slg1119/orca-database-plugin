@@ -76,8 +76,6 @@ export function ResultGrid(props: {
 
   const toolbar = <>
     <label class="dbx-grid-inline-field"><span>SQL table</span><input value={sqlTableName} aria-label="SQL INSERT table name" onInput={(event: TargetedEvent<HTMLInputElement>) => setSqlTableName(event.currentTarget.value)} /></label>
-    <span class="dbx-result-row-count">{formatRowCount(props.rowCount, 'buffered')}</span>
-    {props.truncated && <span class="dbx-result-truncated">truncated at {formatRowCount(props.rowCount)}</span>}
     {props.truncated && props.onFetchAll && <button type="button" onClick={props.onFetchAll}>Fetch all</button>}
     {readyExport && <span class="dbx-export-status">{readyExport.truncated ? `Export ready · ${formatRowCount(readyExport.rows)} · truncated` : `Export ready · ${formatRowCount(readyExport.rows)}`}</span>}
     {readyExport && <button type="button" onClick={() => {
@@ -88,5 +86,5 @@ export function ResultGrid(props: {
     }}>Save…</button>}
   </>
 
-  return <Grid source={source} sort={sort} onSortChange={setSort} filter={filter} onFilterChange={setFilter} services={props.services} toolbar={toolbar} onExport={exportResult} />
+  return <Grid source={source} sort={sort} onSortChange={setSort} filter={filter} onFilterChange={setFilter} services={props.services} toolbar={toolbar} rowCountLabel={props.truncated ? count => `${count.toLocaleString()} of ${props.rowCount.toLocaleString()}+ rows (truncated)` : undefined} onExport={exportResult} />
 }
