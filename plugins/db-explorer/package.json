@@ -1,0 +1,37 @@
+{
+  "name": "db-explorer-orca-plugin",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "build:dev": "node build.mjs --dev",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "orca plugin test .",
+    "test:unit": "node --test 'test/unit/**/*.test.ts'",
+    "test:it": "DB_IT=1 orca plugin test .",
+    "it:up": "docker compose -p dbx-it -f test/integration/docker-compose.yml up -d --wait",
+    "it:down": "docker compose -p dbx-it -f test/integration/docker-compose.yml down -v"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "6.20.4",
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-sql": "6.10.0",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/search": "6.7.3",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.2",
+    "@preact/signals": "2.11.4",
+    "mysql2": "3.26.1",
+    "oracledb": "26.1.0",
+    "pg": "8.23.1",
+    "preact": "11.2.0",
+    "ssh2": "1.17.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@types/pg": "8.23.1",
+    "@types/ssh2": "1.15.6",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
+  }
+}
