@@ -45,6 +45,7 @@ function fromWhere(query: TableQuery): { sql: string; params: unknown[] } {
       const condition = contains(metadata, filter.value)
       if (condition) conditions.push(condition)
     } else {
+      if (!('value' in filter)) continue
       const type = metadata.type.toUpperCase()
       const format = type.startsWith('DATE') ? dateFormat
         : type.startsWith('TIMESTAMP') ? (/WITH TIME ZONE|WITH TZ/.test(type) ? timestampTzFormat : timestampFormat)

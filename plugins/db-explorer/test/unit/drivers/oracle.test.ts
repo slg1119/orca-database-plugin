@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import oracle, {
   pageSql, countSql, quoteIdent, setSchemaSql, describeError, toRawValue,
-  fetchTypeHandler, columnFromMetadata, buildConnectionOptions, sessionSetupSql,
+  fetchTypeHandler, columnFromMetadata, temporalText, buildConnectionOptions, sessionSetupSql,
   normalizeSql, makeSession,
 } from '../../../src/worker/drivers/oracle.ts'
 import type { TablePageQuery, ResolvedTarget } from '../../../src/worker/drivers/driver.ts'
@@ -59,7 +59,7 @@ test('pageSql/countSql build every comparison, null check, where, sort and bind 
 })
 
 test('contains escapes LIKE wildcards, searches CLOB and boolean text, skips binary and searches all eligible columns', () => {
-  const query = { ...base, filters: [
+  const query: TablePageQuery = { ...base, filters: [
     { column: 'TITLE', filter: { op: 'contains', value: 'a_%' } },
     { column: 'BODY', filter: { op: 'contains', value: 'a_%' } },
     { column: 'PAYLOAD', filter: { op: 'contains', value: 'ignored' } },
@@ -70,7 +70,7 @@ test('contains escapes LIKE wildcards, searches CLOB and boolean text, skips bin
 })
 
 test('date and timestamp comparisons format the server value before comparing', () => {
-  const q = { ...base, filters: [
+  const q: TablePageQuery = { ...base, filters: [
     { column: 'AT', filter: { op: 'ge', value: '2024-01-01 12:34:56.000000 +09:00' } },
   ] }
   assert.deepEqual(countSql(q), {
@@ -130,6 +130,13 @@ test('fetch type handlers preserve NUMBER/date/JSON/CLOB text and binary bytes w
   assert.deepEqual(columnFromMetadata(metadata('NUMBER')), { name: 'VALUE', type: 'NUMBER', nullable: true })
 })
 
+test('temporal conversion avoids process-local Date formatting and states Thin timestamp precision', () => {
+  const date = new Date(2024, 1, 3, 1, 2, 3, 123)
+  assert.equal(temporalText(date, 'DATE'), '2024-02-03 01:02:03')
+  assert.equal(temporalText(date, 'TIMESTAMP'), '2024-02-03 01:02:03.123')
+  assert.equal(temporalText(date, 'TIMESTAMP WITH TIME ZONE'), '2024-02-02T16:02:03.123Z')
+})
+
 test('toRawValue preserves precision and long text and converts bytes and exotic values to text', () => {
   for (const value of ['9007199254740993', '12345678901234.56789', '2024-02-03 01:02:03.123456 +09:00', '한글'.repeat(3000), '{"x":1}', null, true, 1.5]) {
     assert.equal(toRawValue(value), value)
@@ -144,9 +151,9 @@ test('connection options handle EZConnect, SID, verbatim strings, timeout and TC
   assert.equal(buildConnectionOptions(target).connectString, '127.0.0.1:51521/FREEPDB1')
   assert.equal(buildConnectionOptions(target).connectTimeout, 2)
   assert.equal(buildConnectionOptions({ ...target, connectString: 'MY_TNS' }).connectString, 'MY_TNS')
-  assert.match(buildConnectionOptions({ ...target, oracleSid: true }).connectString, /\(SID=FREEPDB1\)/)
+  assert.match(String(buildConnectionOptions({ ...target, oracleSid: true }).connectString), /\(SID=FREEPDB1\)/)
   const tls = buildConnectionOptions({ ...target, tls: { mode: 'verify-full', walletDir: '/wallet' } })
-  assert.match(tls.connectString, /^tcps:\/\/127\.0\.0\.1:51521\/FREEPDB1/)
+  assert.match(String(tls.connectString), /^tcps:\/\/127\.0\.0\.1:51521\/FREEPDB1/)
   assert.equal(tls.walletLocation, '/wallet')
   assert.equal(tls.sslServerDNMatch, true)
   assert.equal(tls.sslServerCertDN, 'CN=db.example.test')
@@ -175,6 +182,7 @@ test('execute reads maxRows plus one, closes result sets, and preserves session 
     oracleServerVersionString: '23.0.0.0.0', callTimeout: 0,
     async execute(sql) {
       if (sql.startsWith('BEGIN')) return await new Promise<OracleExecuteResult>(resolve => { finishLong = resolve })
+      if (sql === 'FAIL') throw new Error('secret leaked from simulated server failure')
       if (sql.startsWith('SELECT')) return { resultSet: {
         metaData: [metadata('NUMBER')],
         async getRows(n) { requested = n; return n > 1 ? [['1'], ['2']] : [] },
@@ -190,6 +198,7 @@ test('execute reads maxRows plus one, closes result sets, and preserves session 
   })
   assert.equal(requested, 2)
   assert.equal(closes, 1)
+  await assert.rejects(session.execute('FAIL', { maxRows: 1 }), error => error instanceof Error && !error.message.includes(target.password!))
   assert.deepEqual(await session.execute('CREATE TABLE T (ID NUMBER)', { maxRows: 1 }), { kind: 'ok' })
   assert.deepEqual(await session.execute('UPDATE T SET ID = 1', { maxRows: 1 }), { kind: 'update', affected: 0 })
   const pending = session.execute('BEGIN NULL; END;', { maxRows: 1 })

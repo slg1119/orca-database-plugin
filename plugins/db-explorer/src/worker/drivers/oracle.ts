@@ -23,7 +23,7 @@ export {
 } from './oracle/session.ts'
 export { describeError } from './oracle/errors.ts'
 export { countSql, pageSql, quoteIdent, setSchemaSql } from './oracle/sql.ts'
-export { columnFromMetadata, fetchTypeHandler, toRawValue } from './oracle/values.ts'
+export { columnFromMetadata, fetchTypeHandler, temporalText, toRawValue } from './oracle/values.ts'
 export type { OracleConnection, OracleMetadata } from './oracle/native.ts'
 
 export default oracle

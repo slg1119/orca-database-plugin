@@ -10,6 +10,7 @@ export type OracleMetadata = {
   precision?: number
   scale?: number
   fetchType?: OracleType
+  converter?: (value: unknown) => unknown
 }
 
 export type OracleResultSet = {
