@@ -1,4 +1,4 @@
-import type { ConnectionConfig } from '../../shared/model.ts'
+import type { ConnectionConfig, DriverId } from '../../shared/model.ts'
 
 export type TreeNode = {
   id: string
@@ -23,6 +23,18 @@ export type TreeAction =
   | { type: 'loaded'; id: string; children: TreeNode[] }
   | { type: 'failed'; id: string; error: string }
   | { type: 'refresh'; id: string }
+
+export function childTreeLevel(parentLevel: number): number {
+  return parentLevel + 1
+}
+
+export function treeIndentPx(level: number): number {
+  return 6 + (level - 1) * 14
+}
+
+export function supportsMaterializedViews(driver: DriverId): boolean {
+  return driver === 'postgres' || driver === 'oracle'
+}
 
 export function buildTree(connections: readonly ConnectionRoot[]): TreeNode[] {
   return connections.map(({ id, conn }) => ({

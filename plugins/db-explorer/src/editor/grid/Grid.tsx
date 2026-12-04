@@ -479,7 +479,7 @@ export function Grid(props: Props): JSX.Element {
             <tr class="dbx-grid-filter-row">
               <th class="dbx-grid-gutter" />
               {source.columns.map((column, index) => <th key={`filter-${column.name}-${index}`}>
-                <input aria-label={`Filter ${column.name}`} value={draftState.draftColumns[index] ?? ''} title="=x  !=x  >x  >=x  <x  <=x  null  !null; otherwise contains" placeholder="=x  !=x  >x  >=x  <x  <=x  null  !null" onInput={event => filterInput(index, event.currentTarget.value)} />
+                <input aria-label={`Filter ${column.name}`} value={draftState.draftColumns[index] ?? ''} title="=x  !=x  >x  >=x  <x  <=x  null  !null; otherwise contains" placeholder="Filter" onInput={event => filterInput(index, event.currentTarget.value)} />
               </th>)}
             </tr>
           </thead>

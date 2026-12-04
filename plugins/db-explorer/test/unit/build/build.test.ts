@@ -86,6 +86,7 @@ test('editor index references a hashed asset, inlines styles and removes stale a
 
   const html = readFileSync(join(root, 'editor/index.html'), 'utf8')
   assert.match(html, /^<!doctype html>/)
+  assert.match(html, /<link rel="icon" href="data:,">/)
   assert.match(html, /<style>[\s\S]*\.dbx-console[\s\S]*\.dbx-grid[\s\S]*body\s*\{\s*color:\s*red/)
   assert.doesNotMatch(html, /@import|<link[^>]+stylesheet/)
   assert.ok(html.includes('<div id="root"></div>'))
@@ -94,6 +95,94 @@ test('editor index references a hashed asset, inlines styles and removes stale a
   assert.ok(script, 'index should reference a hashed module')
   assert.ok(existsSync(join(root, 'editor', script[1]!)))
   assert.equal(existsSync(join(root, 'editor/assets/stale.js')), false)
+})
+
+test('editor styles map the measured Orca theme contract and keep colors in theme tokens', () => {
+  const stylesheetPaths = [
+    'src/editor/styles.css',
+    'src/editor/console/console.css',
+    'src/editor/grid/grid.css',
+  ]
+  const stylesheets = stylesheetPaths.map(path => readFileSync(join(pluginRoot, path), 'utf8'))
+  const themeVariables = new Set([
+    '--orca-background',
+    '--orca-foreground',
+    '--orca-card',
+    '--orca-card-foreground',
+    '--orca-popover',
+    '--orca-popover-foreground',
+    '--orca-primary',
+    '--orca-primary-foreground',
+    '--orca-secondary',
+    '--orca-secondary-foreground',
+    '--orca-muted',
+    '--orca-muted-foreground',
+    '--orca-accent',
+    '--orca-accent-foreground',
+    '--orca-destructive',
+    '--orca-destructive-foreground',
+    '--orca-border',
+    '--orca-input',
+    '--orca-ring',
+    '--orca-radius',
+    '--orca-font-sans',
+    '--orca-font-mono',
+  ])
+
+  for (const [index, stylesheet] of stylesheets.entries()) {
+    const variables = [...stylesheet.matchAll(/var\(\s*(--orca-[\w-]+)/g)].map(match => match[1]!)
+    assert.deepEqual([...new Set(variables.filter(variable => !themeVariables.has(variable)))], [], stylesheetPaths[index])
+    const outsideThemeBlocks = stylesheet.replace(/(?:^|\n)\s*(?::root|html\.dark)\s*\{[^}]*\}/g, '')
+    assert.doesNotMatch(outsideThemeBlocks, /#[\da-f]{3,8}\b/i, stylesheetPaths[index])
+  }
+
+  const baseStyles = stylesheets[0]!
+  const expectedMappings = [
+    ['--dbx-bg', '--orca-background'],
+    ['--dbx-fg', '--orca-foreground'],
+    ['--dbx-surface', '--orca-card'],
+    ['--dbx-surface-fg', '--orca-card-foreground'],
+    ['--dbx-popover', '--orca-popover'],
+    ['--dbx-popover-fg', '--orca-popover-foreground'],
+    ['--dbx-secondary', '--orca-secondary'],
+    ['--dbx-secondary-fg', '--orca-secondary-foreground'],
+    ['--dbx-muted-bg', '--orca-muted'],
+    ['--dbx-muted', '--orca-muted-foreground'],
+    ['--dbx-surface-soft', '--orca-accent'],
+    ['--dbx-surface-soft-fg', '--orca-accent-foreground'],
+    ['--dbx-accent', '--orca-primary'],
+    ['--dbx-accent-fg', '--orca-primary-foreground'],
+    ['--dbx-danger', '--orca-destructive'],
+    ['--dbx-danger-fg', '--orca-destructive-foreground'],
+    ['--dbx-line', '--orca-border'],
+    ['--dbx-input', '--orca-input'],
+    ['--dbx-ring', '--orca-ring'],
+    ['--dbx-radius', '--orca-radius'],
+    ['--dbx-font-sans', '--orca-font-sans'],
+    ['--dbx-mono', '--orca-font-mono'],
+  ] as const
+
+  for (const [token, variable] of expectedMappings) {
+    assert.match(baseStyles, new RegExp(`${token}:\\s*var\\(${variable}\\s*,`), `${token} should map to ${variable}`)
+  }
+  assert.match(baseStyles, /\.context-menu\s*\{[^}]*background:\s*var\(--dbx-popover\)/s)
+  assert.match(baseStyles, /\.modal\s*\{[^}]*background:\s*var\(--dbx-surface\)/s)
+  assert.match(baseStyles, /input,\s*select\s*\{[^}]*border:\s*1px solid var\(--dbx-input\)/s)
+  assert.match(baseStyles, /:focus-visible[^{}]*\{[^}]*outline:\s*2px solid var\(--dbx-ring\)/s)
+  assert.match(baseStyles, /font-family:\s*var\(--dbx-font-sans\)/)
+  assert.match(baseStyles, /border-radius:\s*var\(--dbx-radius\)/)
+  assert.match(stylesheets[2]!, /\.dbx-export-options\s*\{[^}]*background:\s*var\(--dbx-popover\)/s)
+  assert.match(stylesheets[2]!, /\.dbx-grid-context-menu\s*\{[^}]*background:\s*var\(--dbx-popover\)/s)
+  assert.match(stylesheets[2]!, /\.dbx-grid-table tbody tr:nth-child\(even\) td[^{}]*\{[^}]*background:\s*var\(--dbx-zebra\)/s)
+  const sqlEditorSource = readFileSync(join(pluginRoot, 'src/editor/console/SqlEditor.tsx'), 'utf8')
+  assert.match(sqlEditorSource, /'\.cm-tooltip':\s*\{[^}]*color:\s*'var\(--dbx-popover-fg\)'[^}]*backgroundColor:\s*'var\(--dbx-popover\)'/s)
+
+  const mockSource = readFileSync(join(pluginRoot, 'src/editor/dev/mock-orca.ts'), 'utf8')
+  const mockVariableNames = [...mockSource.matchAll(/'(--orca-[\w-]+)'/g)].map(match => match[1]!)
+  assert.deepEqual([...new Set(mockVariableNames.filter(variable => !themeVariables.has(variable)))], [])
+  for (const variable of themeVariables) {
+    assert.equal(mockVariableNames.filter(name => name === variable).length, 2, `development Orca mock should define ${variable} in both themes`)
+  }
 })
 
 test('dev build loads the mock before the editor and production removes dev output', (t) => {
