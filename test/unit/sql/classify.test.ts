@@ -94,6 +94,14 @@ const classifications: ClassificationCase[] = [
   ['oracle', 'CREATE OR REPLACE PROCEDURE p AS BEGIN NULL; END;', 'ddl'],
   ['oracle', 'SET TRANSACTION READ ONLY', 'session'],
   ['oracle', 'ROLLBACK', 'transaction'],
+  ['sqlite', 'SELECT 1', 'read'],
+  ['sqlite', 'WITH rows AS (SELECT 1) SELECT * FROM rows', 'read'],
+  ['sqlite', 'INSERT INTO t VALUES (1)', 'write'],
+  ['sqlite', 'CREATE TABLE t (id INTEGER)', 'ddl'],
+  ['sqlite', 'PRAGMA table_info(t)', 'read'],
+  ['sqlite', 'PRAGMA foreign_keys(OFF)', 'unknown'],
+  ['sqlite', 'PRAGMA user_version = 2', 'write'],
+  ['sqlite', 'PRAGMA optimize', 'unknown'],
 ]
 
 for (const [dialect, sql, expected] of classifications) {

@@ -7,6 +7,7 @@ import type { ConnectionConfig } from '../../../src/shared/model.ts'
 const conn = (id: string, name = id): ConnectionConfig => ({
   id, name, driver: 'postgres', host: 'localhost', port: 5432
 })
+const sqliteConn: ConnectionConfig = { id: 'c-sqlite', name: 'Local SQLite', driver: 'sqlite', file: './data/app.sqlite' }
 const doc = (...connections: ConnectionConfig[]): OrcadbDoc => ({ format: 1, connections })
 
 test('empty and whitespace input creates an independent empty document', () => {
@@ -14,6 +15,13 @@ test('empty and whitespace input creates an independent empty document', () => {
   const first = emptyDoc()
   first.connections.push(conn('a'))
   assert.deepEqual(emptyDoc(), doc())
+})
+
+test('SQLite connections need only a shared database file path', () => {
+  const parsed = parseOrcadb(JSON.stringify({ format: 1, connections: [sqliteConn] }))
+  assert.deepEqual(parsed, { ok: true, doc: { format: 1, connections: [sqliteConn] } })
+  assert.equal(serializeOrcadb({ format: 1, connections: [sqliteConn] }), '{\n  "format": 1,\n  "connections": [\n    {\n      "id": "c-sqlite",\n      "name": "Local SQLite",\n      "driver": "sqlite",\n      "file": "./data/app.sqlite"\n    }\n  ]\n}\n')
+  assert.deepEqual(parseOrcadb(JSON.stringify({ format: 1, connections: [{ ...sqliteConn, file: ':memory:' }] })).ok, true)
 })
 
 test('round-trip preserves unknown keys and normalizes key order without mutating the document', () => {
@@ -86,7 +94,7 @@ const invalid: [string, RegExp][] = [
   ...([
     ['id', 4, /connections\[2\]\.id.*string/],
     ['name', null, /connections\[2\]\.name.*string/],
-    ['driver', 'sqlite', /connections\[2\]\.driver.*postgres.*mysql.*oracle/],
+    ['driver', 'db2', /connections\[2\]\.driver.*postgres.*mysql.*oracle.*sqlite/],
     ['driver', 1, /connections\[2\]\.driver/],
     ['host', false, /connections\[2\]\.host.*string/],
     ['port', '5432', /connections\[2\]\.port must be an integer/],
@@ -102,6 +110,19 @@ for (const [input, message] of invalid) {
     if (!result.ok) assert.match(result.error, message)
   })
 }
+
+test('SQLite paths are required and existing server documents still require host and port', () => {
+  for (const connection of [{ ...sqliteConn, file: undefined }, { ...sqliteConn, file: '' }]) {
+    const result = parseOrcadb(JSON.stringify({ format: 1, connections: [connection] }))
+    assert.equal(result.ok, false)
+    if (!result.ok) assert.match(result.error, /connections\[0\]\.file/)
+  }
+  for (const connection of [{ ...conn('missing-host'), host: undefined }, { ...conn('missing-port'), port: undefined }]) {
+    const result = parseOrcadb(JSON.stringify({ format: 1, connections: [connection] }))
+    assert.equal(result.ok, false)
+    if (!result.ok) assert.match(result.error, /connections\[0\]\.(host|port)/)
+  }
+})
 
 const a = conn('a')
 const b = conn('b')

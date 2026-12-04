@@ -120,8 +120,15 @@ const oracle: Case[] = [
   ['slash only', ' / \r\n/\n'],
 ]
 
+const sqlite: Case[] = [
+  ['bracketed identifier', 'SELECT [a;b] FROM t;SELECT 2', 'SELECT [a;b] FROM t', 'SELECT 2'],
+  ['backtick identifier', 'SELECT `a;b` FROM t;SELECT 2', 'SELECT `a;b` FROM t', 'SELECT 2'],
+  ['dash comment without whitespace', '--comment;\nSELECT 1;SELECT 2', '--comment;\nSELECT 1', 'SELECT 2'],
+  ['multiple results', 'CREATE TABLE t (id INTEGER); INSERT INTO t VALUES (1); SELECT * FROM t;', 'CREATE TABLE t (id INTEGER)', 'INSERT INTO t VALUES (1)', 'SELECT * FROM t']
+]
+
 const suites: [Dialect, Case[]][] = [
-  ['postgres', postgres], ['mysql', mysql], ['oracle', oracle],
+  ['postgres', postgres], ['mysql', mysql], ['oracle', oracle], ['sqlite', sqlite],
 ]
 
 for (const [dialect, specific] of suites) {
