@@ -78,7 +78,7 @@ test('worker options emit an independently loadable dynamic-import chunk', (t) =
 
 test('editor index references a hashed asset, inlines styles and removes stale assets', (t) => {
   const root = copyProject(t)
-  const css = 'body { color: red; }'
+  const css = "@import './console/console.css';\n@import './grid/grid.css';\nbody { color: red; }"
   writeFileSync(join(root, 'src/editor/styles.css'), css)
   mkdirSync(join(root, 'editor/assets'), { recursive: true })
   writeFileSync(join(root, 'editor/assets/stale.js'), 'old bundle')
@@ -86,7 +86,8 @@ test('editor index references a hashed asset, inlines styles and removes stale a
 
   const html = readFileSync(join(root, 'editor/index.html'), 'utf8')
   assert.match(html, /^<!doctype html>/)
-  assert.ok(html.includes('<style>' + css + '</style>'))
+  assert.match(html, /<style>[\s\S]*\.dbx-console[\s\S]*\.dbx-grid[\s\S]*body\s*\{\s*color:\s*red/)
+  assert.doesNotMatch(html, /@import|<link[^>]+stylesheet/)
   assert.ok(html.includes('<div id="root"></div>'))
   assert.doesNotMatch(html, /\beval\s*\(/)
   const script = /<script type="module" src="(assets\/editor-[A-Z0-9]+\.js)"><\/script>/.exec(html)
@@ -131,7 +132,7 @@ test('build rejects string-code calls in editor bundles', (t) => {
 
 test('build rejects editor output at or above 10 MiB', (t) => {
   const root = copyProject(t)
-  writeFileSync(join(root, 'src/editor/styles.css'), ' '.repeat(10 * 1024 * 1024))
+  writeFileSync(join(root, 'src/editor/styles.css'), `:root { --large: "${'x'.repeat(10 * 1024 * 1024)}"; }`)
   const result = spawnSync(process.execPath, ['build.mjs'], { cwd: root, encoding: 'utf8', timeout: 60_000 })
   assert.equal(result.status, 1)
   assert.match(result.stderr, /Editor output must be smaller than 10 MiB/)

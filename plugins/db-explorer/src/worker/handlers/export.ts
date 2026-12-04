@@ -10,6 +10,10 @@ function isResultSource(source: ExportSource): source is { resultId: string } {
   return typeof (source as { resultId?: unknown }).resultId === 'string'
 }
 
+function isTableSort(sort: SortSpec | TableSort | undefined): sort is TableSort {
+  return sort === undefined || sort.every(item => typeof item.column === 'string')
+}
+
 export function registerExportHandlers(context: WorkerContext): void {
   const { orca, sessions, results, exports } = context
   orca.panels.handle('export.start', async input => {
@@ -36,8 +40,8 @@ export function registerExportHandlers(context: WorkerContext): void {
       const table = source.table
       if (!schema || !table) throw appError('invalid', 'Schema and table are required')
       const detail = await tableDetail(context, conn, schema, table)
-      const sort = input.sort as unknown as TableSort | undefined
-      const filter = input.filter as unknown as TableFilter | undefined
+      const sort = isTableSort(input.sort) ? input.sort : undefined
+      const filter = input.filter
       const allRows: import('../../shared/model.ts').RawValue[][] = []
       let driverQuoteIdent: (name: string) => string = name => name
       const truncatedByLimit = await sessions.withMeta(conn, async (session, driver) => {

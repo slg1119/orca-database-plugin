@@ -69,8 +69,8 @@ export function registerTableHandlers(context: WorkerContext): void {
     }
     const limit = Math.min(input.limit, LIMITS.pageRows)
     const detail = await tableDetail(context, conn, schema, table)
-    const sort = input.sort as unknown as TableSort | undefined
-    const filter = input.filter as unknown as TableFilter | undefined
+    const sort = input.sort
+    const filter = input.filter
     return sessions.withMeta(conn, async (session, driver) => {
       const query = toTableQuery(schema, table, detail.columns, sort, filter)
       const page = driver.pageSql({ ...query, offset: input.offset, limit: limit + 1 })
@@ -89,7 +89,7 @@ export function registerTableHandlers(context: WorkerContext): void {
     const schema = requiredText(input.schema, 'Schema')
     const table = requiredText(input.table, 'Table')
     const detail = await tableDetail(context, conn, schema, table)
-    const filter = input.filter as unknown as TableFilter | undefined
+    const filter = input.filter
     return sessions.withMeta(conn, async (session, driver) => {
       const query = toTableQuery(schema, table, detail.columns, undefined, filter)
       const count = driver.countSql(query)
@@ -131,7 +131,7 @@ export function registerTableHandlers(context: WorkerContext): void {
     return sessions.withMeta(conn, async (session, driver) => {
       let query: TableQuery
       let offset = 0
-      const key = input.key as unknown as { pk: Record<string, string | number | null> } | { offset: number; sort?: TableSort; filter?: TableFilter }
+      const key = input.key
       if ('pk' in key) {
         const primaryKeys = detail.columns.filter(item => item.isPrimaryKey).map(item => item.name)
         if (!primaryKeys.length || primaryKeys.some(name => !(name in key.pk))) throw appError('invalid', 'Primary key values are incomplete')

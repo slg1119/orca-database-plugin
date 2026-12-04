@@ -2,30 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { JSX, TargetedKeyboardEvent } from 'preact'
 import type { Cell, Column, TableFilter, TableSort, ConnectionConfig } from '../../shared/model.ts'
 import type { ExportFormat } from '../../shared/protocol.ts'
-import type { EditorServices, RequestInput } from '../services.ts'
+import type { EditorServices } from '../services.ts'
 import { runExport } from '../export/runExport.ts'
 import type { ExportReadyState } from '../export/runExport.ts'
 import { Grid } from '../grid/Grid.tsx'
 import type { GridFilterState, GridPage, GridSortState, GridSource } from '../grid/types.ts'
 
 type CountState = { count: number; exact: boolean } | null
-type TablePageRequest = {
-  conn: ConnectionConfig
-  schema: string
-  table: string
-  offset: number
-  limit: number
-  sort?: TableSort
-  filter?: TableFilter
-}
-type TableCellRequest = {
-  conn: ConnectionConfig
-  schema: string
-  table: string
-  key: { offset: number; sort?: TableSort; filter?: TableFilter }
-  column: string
-}
-
 export function TableTab(props: { conn: ConnectionConfig; schema: string; table: string; services: EditorServices }): JSX.Element {
   const [sort, setSort] = useState<GridSortState>([])
   const [filter, setFilter] = useState<GridFilterState>({ columns: {}, search: '' })
@@ -46,10 +29,6 @@ export function TableTab(props: { conn: ConnectionConfig; schema: string; table:
   }), [filter, where])
   const currentCount = useRef<CountState>(count)
   currentCount.current = count
-  // The catalog's `orca.TableSort` conflicts by name with the plugin's array protocol type.
-  const requestTablePage = props.services.request as unknown as (name: 'table.page', input: TablePageRequest) => Promise<{ columns: Column[]; rows: Cell[][]; hasMore: boolean }>
-  const requestTableCell = props.services.request as unknown as (name: 'table.cell', input: TableCellRequest) => Promise<{ value: string | null; kind: 'text' | 'hex' }>
-
   useEffect(() => {
     let active = true
     setCount(null)
@@ -76,13 +55,12 @@ export function TableTab(props: { conn: ConnectionConfig; schema: string; table:
         let hasMore = true
         try {
           while (rows.length < limit && hasMore) {
-            const page = await props.services.withPassword(props.conn, () => requestTablePage('table.page', {
+            const page = await props.services.withPassword(props.conn, () => props.services.request('table.page', {
               conn: props.conn,
               schema: props.schema,
               table: props.table,
               offset: offset + rows.length,
               limit: limit - rows.length,
-              // The Orca component catalog also exports `TableSort` with a different shape.
               sort: tableSort,
               filter: tableFilter
             }))
@@ -102,7 +80,7 @@ export function TableTab(props: { conn: ConnectionConfig; schema: string; table:
       async cell(row, col) {
         const column = columns[col]
         if (!column) throw new Error('Column is no longer available')
-        return props.services.withPassword(props.conn, () => requestTableCell('table.cell', {
+        return props.services.withPassword(props.conn, () => props.services.request('table.cell', {
           conn: props.conn,
           schema: props.schema,
           table: props.table,
@@ -128,7 +106,7 @@ export function TableTab(props: { conn: ConnectionConfig; schema: string; table:
       filter: tableFilter,
       format,
       ...(format === 'sql' ? { tableName: sqlTableName.trim() || props.table } : {})
-    } as unknown as RequestInput<'export.start'>
+    }
     try {
       const result = await props.services.withPassword(props.conn, () => runExport(
         props.services,
