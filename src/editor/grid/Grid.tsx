@@ -23,6 +23,7 @@ import {
 } from './gridLogic.ts'
 import type { FilterDraftState, GridSelection } from './gridLogic.ts'
 import type { GridFilterState, GridPage, GridSortState, GridSource } from './types.ts'
+import { formatRowCount } from '../row-count.ts'
 
 const rowHeight = 30
 const headerHeight = 60
@@ -451,7 +452,9 @@ export function Grid(props: Props): JSX.Element {
         </div>
       </details>
       {props.toolbar}
-      <span class="dbx-grid-row-count">{pageState.total === null ? `${loadedEnd}${pageState.hasMore ? '+' : ''} rows` : `${pageState.total.toLocaleString()} rows`}</span>
+      <span class="dbx-grid-row-count">{pageState.total === null
+        ? pageState.hasMore ? `${loadedEnd}+ rows` : formatRowCount(loadedEnd)
+        : formatRowCount(pageState.total)}</span>
     </div>
     {pageState.error && <div class="dbx-grid-error" role="alert">{pageState.error}<button type="button" onClick={() => void requestPage(Math.floor(startRow / LIMITS.pageRows))}>Retry</button></div>}
     <div class="dbx-grid-body-row">

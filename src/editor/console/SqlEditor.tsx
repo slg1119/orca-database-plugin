@@ -2,10 +2,11 @@ import type * as preact from 'preact'
 import { useEffect, useRef } from 'preact/hooks'
 import { sql, MySQL, PLSQL, PostgreSQL, type SQLNamespace } from '@codemirror/lang-sql'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
-import { bracketMatching, defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language'
+import { HighlightStyle, bracketMatching, syntaxHighlighting } from '@codemirror/language'
 import { search, searchKeymap } from '@codemirror/search'
 import { Compartment, EditorState } from '@codemirror/state'
 import { Decoration, drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view'
+import { tags } from '@lezer/highlight'
 import type { CompletionSchema } from '../../shared/model.ts'
 import { type Dialect } from '../../shared/sql/index.ts'
 
@@ -45,7 +46,7 @@ export function SqlEditor(props: SqlEditorProps): null {
           history(),
           search(),
           drawSelection(),
-          syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+          syntaxHighlighting(sqlHighlightStyle),
           language.current.of(languageExtension(props.dialect, props.schema, props.completion)),
           theme.current.of(editorTheme(props.colorScheme)),
           errorMark.current.of(errorDecoration(null, 0)),
@@ -121,6 +122,14 @@ function languageExtension(dialect: Dialect, schema: string | null, completion: 
     upperCaseKeywords: true,
   })
 }
+
+const sqlHighlightStyle = HighlightStyle.define([
+  { tag: tags.keyword, color: 'var(--dbx-syntax-keyword)' },
+  { tag: [tags.number, tags.bool, tags.null], color: 'var(--dbx-syntax-number)' },
+  { tag: tags.string, color: 'var(--dbx-syntax-string)' },
+  { tag: tags.comment, color: 'var(--dbx-syntax-comment)' },
+  { tag: tags.typeName, color: 'var(--dbx-syntax-keyword)' },
+])
 
 function editorTheme(colorScheme: 'light' | 'dark') {
   return EditorView.theme({

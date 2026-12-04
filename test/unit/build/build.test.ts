@@ -167,6 +167,8 @@ test('editor styles map the measured Orca theme contract and keep colors in them
   }
   assert.match(baseStyles, /\.context-menu\s*\{[^}]*background:\s*var\(--dbx-popover\)/s)
   assert.match(baseStyles, /\.modal\s*\{[^}]*background:\s*var\(--dbx-surface\)/s)
+  assert.match(baseStyles, /button\.menu-dismiss:hover:not\(:disabled\)[^{}]*\{[^}]*background:\s*transparent[^}]*border:\s*0[^}]*box-shadow:\s*none/s)
+  assert.match(baseStyles, /\.modal-backdrop\s*\{[^}]*background:\s*rgb\(0 0 0 \/ 38%\)/s)
   assert.match(baseStyles, /input,\s*select\s*\{[^}]*border:\s*1px solid var\(--dbx-input\)/s)
   assert.match(baseStyles, /:focus-visible[^{}]*\{[^}]*outline:\s*2px solid var\(--dbx-ring\)/s)
   assert.match(baseStyles, /font-family:\s*var\(--dbx-font-sans\)/)
@@ -183,6 +185,25 @@ test('editor styles map the measured Orca theme contract and keep colors in them
   for (const variable of themeVariables) {
     assert.equal(mockVariableNames.filter(name => name === variable).length, 2, `development Orca mock should define ${variable} in both themes`)
   }
+})
+
+test('SQL syntax highlighting uses light and dark contrast tokens', () => {
+  const styles = readFileSync(join(pluginRoot, 'src/editor/styles.css'), 'utf8')
+  const editor = readFileSync(join(pluginRoot, 'src/editor/console/SqlEditor.tsx'), 'utf8')
+  for (const token of ['keyword', 'number', 'string', 'comment']) {
+    assert.match(styles, new RegExp(`--dbx-syntax-${token}:`), `${token} color token should exist`)
+  }
+  assert.match(styles, /html\.dark\s*\{[^}]*--dbx-syntax-keyword:/s)
+  assert.match(editor, /HighlightStyle\.define\(/)
+  assert.match(editor, /syntaxHighlighting\(sqlHighlightStyle\)/)
+  assert.doesNotMatch(editor, /defaultHighlightStyle/)
+})
+
+test('table tabs show their row count only in the grid status line', () => {
+  const tableTab = readFileSync(join(pluginRoot, 'src/editor/table/TableTab.tsx'), 'utf8')
+  const grid = readFileSync(join(pluginRoot, 'src/editor/grid/Grid.tsx'), 'utf8')
+  assert.doesNotMatch(tableTab, /dbx-table-count/)
+  assert.match(grid, /dbx-grid-row-count/)
 })
 
 test('dev build loads the mock before the editor and production removes dev output', (t) => {
