@@ -5,7 +5,7 @@ import type { QueryHistoryEntry } from '../console/logic.ts'
 import type { EditorServices } from '../services.ts'
 import { Explorer } from '../explorer/Explorer.tsx'
 import { Dialogs } from '../dialogs/Dialogs.tsx'
-import { activeTabId, closeTab, newConsole, openTab, tabs, type TabState } from '../store/tabs.ts'
+import { activeTabId, closeTab, newConsole, newNoSqlConsole, openTab, tabs, type TabState } from '../store/tabs.ts'
 import { doc, docSyncError, readOnlyDoc } from '../store/doc.ts'
 import { handleCloseTabShortcut, isMacOSPlatform } from '../keyboard.ts'
 import { tabStorageKey } from '../store/tab-persistence.ts'
@@ -54,7 +54,8 @@ function connectionClass(conn: ConnectionConfig | undefined): string {
 function driverLabel(conn: ConnectionConfig | undefined): string {
   if (!conn) return 'No connection'
   return conn.driver === 'postgres' ? 'PostgreSQL' : conn.driver === 'mysql' ? 'MySQL'
-    : conn.driver === 'oracle' ? 'Oracle' : conn.driver === 'sqlite' ? 'SQLite' : conn.driver === 'sqlserver' ? 'SQL Server' : 'ClickHouse'
+    : conn.driver === 'oracle' ? 'Oracle' : conn.driver === 'sqlite' ? 'SQLite' : conn.driver === 'sqlserver' ? 'SQL Server'
+      : conn.driver === 'clickhouse' ? 'ClickHouse' : conn.driver === 'redis' ? 'Redis' : 'MongoDB'
 }
 
 function activeTab(): TabState | undefined {
@@ -88,11 +89,15 @@ function TopToolbar({ onAddConnection }: { onAddConnection(): void }) {
   const conn = connections.find(item => item.id === selectedConnId)
   const consoleTools = activeConsoleTools.value
   const isConsole = current?.kind === 'console' && Boolean(consoleTools && consoleTools.conn.id === current.connId)
+  const isNoSqlConsole = current?.kind === 'nosql-console'
+  const isNoSql = isNoSqlConsole || conn?.driver === 'redis' || conn?.driver === 'mongodb'
   const inspectorOpen = isInspectorOpen(inspectorOpenByTab.value, current ? inspectorKey(current.id) : null)
 
   function selectConnection(connId: string) {
-    const existing = tabs.value.find(tab => tab.kind === 'console' && tab.connId === connId)
+    const conn = connections.find(item => item.id === connId)
+    const existing = tabs.value.find(tab => (tab.kind === 'console' || tab.kind === 'nosql-console') && tab.connId === connId && (conn?.driver === 'redis' || conn?.driver === 'mongodb' ? tab.kind === 'nosql-console' : tab.kind === 'console'))
     if (existing) activeTabId.value = existing.id
+    else if (conn?.driver === 'redis' || conn?.driver === 'mongodb') newNoSqlConsole(connId)
     else newConsole(connId)
   }
 
@@ -119,21 +124,21 @@ function TopToolbar({ onAddConnection }: { onAddConnection(): void }) {
         {connections.map(item => <option key={item.id} value={item.id}>{item.name} · {driverLabel(item)}</option>)}
       </select>
     </label>
-    <label class="toolbar-select schema-picker">
+    {!isNoSql && <label class="toolbar-select schema-picker">
       <select aria-label="Schema" value={consoleTools?.schema ?? (current?.kind === 'table' || current?.kind === 'ddl' ? current.schema : '')} disabled={!isConsole || !consoleTools?.schemas.length} onChange={event => consoleTools?.chooseSchema(event.currentTarget.value)}>
         {!consoleTools?.schemas.length && (current?.kind === 'table' || current?.kind === 'ddl'
           ? <option value={current.schema}>{current.schema}</option>
           : <option value="">Schema</option>)}
         {consoleTools?.schemas.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
       </select>
-    </label>
-    {conn?.readOnly ? <span class="toolbar-mode readonly">Read only</span> : <span class="toolbar-mode">Tx: Auto</span>}
+    </label>}
+    {conn?.readOnly ? <span class="toolbar-mode readonly">Read only</span> : isNoSql ? <span class="toolbar-mode">Writes ask first</span> : <span class="toolbar-mode">Tx: Auto</span>}
     <div class="toolbar-spacer" />
     <button type="button" class="command-trigger" id="command-trigger" aria-label="Open command palette" onClick={() => window.dispatchEvent(new Event('dbx:open-palette'))}>
       {svg('search')}<span>Search tables, run commands</span><kbd>{isMacOSPlatform() ? '⌘K' : 'Ctrl+K'}</kbd>
     </button>
-    <button type="button" class="ide-run primary" disabled={!isConsole || consoleTools?.isRunning} onClick={() => consoleTools?.run()} title="Run statement (Mod+Enter)">▶ Run</button>
-    <button type="button" class="ide-run-secondary" disabled={!isConsole || consoleTools?.isRunning} onClick={() => consoleTools?.runScript()} title="Run script (Shift+Mod+Enter)">Script</button>
+    {!isNoSql && <button type="button" class="ide-run primary" disabled={!isConsole || consoleTools?.isRunning} onClick={() => consoleTools?.run()} title="Run statement (Mod+Enter)">▶ Run</button>}
+    {!isNoSql && <button type="button" class="ide-run-secondary" disabled={!isConsole || consoleTools?.isRunning} onClick={() => consoleTools?.runScript()} title="Run script (Shift+Mod+Enter)">Script</button>}
     {isConsole && consoleTools?.isRunning && <button type="button" class="ide-cancel" onClick={() => consoleTools.cancel()}>Cancel</button>}
     {isConsole && consoleTools && <label class="max-rows-picker"><span>Rows</span><select aria-label="Maximum result rows" value={consoleTools.maxRows} onChange={event => consoleTools.setMaxRows(Number(event.currentTarget.value))}>{LIMITS.maxRowsChoices.map(value => <option key={value} value={value}>{value.toLocaleString()}</option>)}</select></label>}
     {current && <button type="button" class={`icon-button inspector-toggle ${inspectorOpen ? 'is-active' : ''}`} aria-label="Toggle inspector" aria-pressed={inspectorOpen} title="Toggle inspector" onClick={toggleCurrentInspector}>{svg('inspector')}</button>}
@@ -240,7 +245,7 @@ function EditorWorkspace({ onAddConnection, services }: { onAddConnection(): voi
       <div class="tab-list-scroll">
         {values.map(tab => <div class={`tab-chip ${activeId === tab.id ? 'active' : ''}`} key={tab.id} role="presentation" onAuxClick={event => { if (event.button === 1) { event.preventDefault(); closeAndFocus(tab.id) } }}>
           <button type="button" id={`tab-${tab.id}`} role="tab" aria-controls={`panel-${tab.id}`} aria-selected={activeId === tab.id} onClick={() => { activeTabId.value = tab.id }} title={titleOf(tab)}>
-            <span class={`tab-kind tab-kind-${tab.kind}`} aria-hidden="true">{tab.kind === 'console' ? '›_' : tab.kind === 'table' ? '▦' : tab.kind === 'ddl' ? '{ }' : '⚙'}</span><span class="tab-title">{titleOf(tab)}</span>
+            <span class={`tab-kind tab-kind-${tab.kind}`} aria-hidden="true">{tab.kind === 'console' || tab.kind === 'nosql-console' ? '›_' : tab.kind === 'table' || tab.kind === 'mongo-collection' ? '▦' : tab.kind === 'redis-key' ? '◇' : tab.kind === 'ddl' ? '{ }' : '⚙'}</span><span class="tab-title">{titleOf(tab)}</span>
           </button>
           <button class="tab-close" type="button" aria-label={`Close ${titleOf(tab)}`} title={isMacOSPlatform() ? 'Close tab (⇧⌘W)' : 'Close tab (Ctrl+Shift+W)'} onClick={event => { event.stopPropagation(); closeAndFocus(tab.id) }}>×</button>
         </div>)}
@@ -250,14 +255,16 @@ function EditorWorkspace({ onAddConnection, services }: { onAddConnection(): voi
     {current && <div class="editor-breadcrumb" aria-label="Current location">
       {currentConn && <><span>{currentConn.name} · {driverLabel(currentConn)}</span><span aria-hidden="true">›</span></>}
       {(current.kind === 'table' || current.kind === 'ddl') && <><span>{current.schema}</span><span aria-hidden="true">›</span><strong>{current.kind === 'table' ? current.table : current.name}</strong></>}
-      {current.kind === 'console' && <strong>{current.title}</strong>}
+      {current.kind === 'mongo-collection' && <><span>{current.database}</span><span aria-hidden="true">›</span><strong>{current.collection}</strong></>}
+      {current.kind === 'redis-key' && <><span>DB {current.databaseIndex}</span><span aria-hidden="true">›</span><strong>{current.key}</strong></>}
+      {(current.kind === 'console' || current.kind === 'nosql-console') && <strong>{current.title}</strong>}
       {current.kind === 'connection' && <strong>{titleOf(current)}</strong>}
     </div>}
     <div class="tab-content">
       {values.length > 0 ? values.map(tab => <div class="tab-panel" id={`panel-${tab.id}`} key={tab.id} role="tabpanel" aria-labelledby={`tab-${tab.id}`} hidden={activeId !== tab.id}>{renderTab(tab)}</div>) : connections.length === 0 ? <div class="welcome-state">
         <div class="welcome-art"><span>⌘</span><i>▧</i></div>
         <p class="eyebrow">A DATABASE WORKSPACE</p><h1>Bring your databases together.</h1>
-        <p>Add a PostgreSQL, MySQL, or Oracle connection to browse schemas, tables, and database objects.</p>
+        <p>Add a PostgreSQL, MySQL, Oracle, Redis, or MongoDB connection to browse database objects and run commands.</p>
         <button type="button" class="primary large" onClick={onAddConnection} disabled={readOnlyDoc.value}>Add connection</button>
       </div> : <div class="empty-view"><div class="empty-glyph">◈</div><h1>Choose a database object</h1><p>Open a table, view its DDL, or start a console from the explorer.</p><button type="button" onClick={onAddConnection} disabled={readOnlyDoc.value}>Add connection</button></div>}
     </div>
@@ -313,7 +320,8 @@ function InspectorPanel({ services }: { services: EditorServices }) {
     <div class="inspector-content" key={`${current.id}:${activePanel}`}>
       {activePanel === 'record' && (row && selection ? <>
         <h2>Row {selection.rowIndex! + 1}</h2>
-        {selection.columns.map((column, index) => <label class="inspector-field" key={`${column.name}:${index}`}><span>{column.name} · {column.type}</span><input readOnly aria-label={`${column.name} · ${column.type}`} value={displayCell(row[index] ?? null)} /></label>)}
+        {selection.documentJson && <pre class="inspector-document-json">{selection.documentJson}</pre>}
+        {!selection.documentJson && selection.columns.map((column, index) => <label class="inspector-field" key={`${column.name}:${index}`}><span>{column.name} · {column.type}</span><input readOnly aria-label={`${column.name} · ${column.type}`} value={displayCell(row[index] ?? null)} /></label>)}
       </> : <div class="inspector-empty"><strong>No row selected</strong><span>Select a row in the result grid to inspect its values.</span></div>)}
       {activePanel === 'column' && (selectedColumn ? <>
         <h2>{selectedColumn.name}</h2>
@@ -335,15 +343,19 @@ function StatusBar() {
     connectionName: conn?.name,
     driver: conn?.driver,
     schema: tools && conn && tools.conn.id === conn.id ? tools.schema : current?.kind === 'table' || current?.kind === 'ddl' ? current.schema : null,
-    transactionMode: conn?.readOnly ? 'Read only' : 'Tx: Auto',
+    transactionMode: conn?.readOnly ? 'Read only' : current?.kind === 'nosql-console' || current?.kind === 'redis-key' || current?.kind === 'mongo-collection' ? 'NoSQL' : 'Tx: Auto',
     line: cursor?.line,
     column: cursor?.column,
     rowCount: metrics?.rowCount,
     elapsedMs: metrics?.elapsedMs,
   })
+  const location = current?.kind === 'redis-key' ? `Redis DB ${current.databaseIndex}`
+    : current?.kind === 'mongo-collection' ? `${current.database}.${current.collection}`
+      : current?.kind === 'nosql-console' ? conn?.driver === 'redis' ? `Redis DB ${conn.redis?.databaseIndex ?? 0}` : conn?.database ?? 'MongoDB'
+        : `Schema: ${content.schema}`
   return <footer class="ide-statusbar">
     {conn && <span class="status-connection" title={`${conn.name} · ${driverLabel(conn)}`}><i class={connectionClass(conn)} />{content.connection}</span>}
-    <span class="status-segment status-schema">{content.schema === '—' ? 'Schema: —' : `Schema: ${content.schema}`}</span>
+    <span class="status-segment status-schema">{location === 'Schema: —' ? 'Schema: —' : location}</span>
     {content.transaction && <span class="status-segment">{content.transaction}</span>}
     <span class="status-spacer" />
     {content.cursor && <span class="status-segment">{content.cursor}</span>}
@@ -384,10 +396,20 @@ function CommandPalette({ onAddConnection }: { onAddConnection(): void }) {
   function activate(item: PaletteItem) {
     if (item.kind === 'tab' && item.tabId) activeTabId.value = item.tabId
     else if (item.kind === 'connection' && item.connId) {
-      selectConsoleForConnection(item.connId)
+      const conn = doc.value.connections.find(value => value.id === item.connId)
+      if (conn?.driver === 'redis' || conn?.driver === 'mongodb') {
+        const existing = tabs.value.find((tab): tab is Extract<TabState, { kind: 'nosql-console' }> => tab.kind === 'nosql-console' && tab.connId === item.connId)
+        if (existing) activeTabId.value = existing.id
+        else newNoSqlConsole(item.connId)
+      } else selectConsoleForConnection(item.connId)
       activeActivity.value = 'database'
       sidebarExpanded.value = true
     } else if (item.kind === 'query' && item.connId && item.sql !== undefined) openHistoryQuery(item.connId, item.sql)
+    else if (item.connId && item.key !== undefined && item.databaseIndex !== undefined) {
+      openTab({ kind: 'redis-key', id: `redis-key-tab:${item.connId}:${item.databaseIndex}:${item.key}`, connId: item.connId, databaseIndex: item.databaseIndex, key: item.key, title: item.key })
+    } else if (item.connId && item.database !== undefined && item.collection !== undefined) {
+      openTab({ kind: 'mongo-collection', id: `mongo-tab:${item.connId}:${item.database}:${item.collection}`, connId: item.connId, database: item.database, collection: item.collection, title: item.collection })
+    }
     else if ((item.kind === 'table' || item.kind === 'view') && item.connId && item.schema && item.name && item.objectKind) {
       if (item.objectKind === 'table') openTab({ kind: 'table', id: `table:${item.connId}:${item.schema}:${item.name}`, connId: item.connId, schema: item.schema, table: item.name, title: item.name })
       else openTab({ kind: 'ddl', id: `ddl:${item.connId}:${item.schema}:${item.name}:${item.objectKind}`, connId: item.connId, schema: item.schema, name: item.name, objectKind: item.objectKind, title: `DDL: ${item.name}` })
@@ -396,13 +418,21 @@ function CommandPalette({ onAddConnection }: { onAddConnection(): void }) {
     } else if (item.kind === 'command') {
       if (item.command === 'new-console') {
         const connId = activeConnectionId() ?? doc.value.connections[0]?.id
-        if (connId) newConsole(connId)
+        const conn = doc.value.connections.find(value => value.id === connId)
+        if (connId && (conn?.driver === 'redis' || conn?.driver === 'mongodb')) {
+          const existing = tabs.value.find((tab): tab is Extract<TabState, { kind: 'nosql-console' }> => tab.kind === 'nosql-console' && tab.connId === connId)
+          if (existing) activeTabId.value = existing.id
+          else newNoSqlConsole(connId)
+        } else if (connId) newConsole(connId)
       } else if (item.command === 'add-connection') onAddConnection()
       else if (item.command === 'refresh') window.dispatchEvent(new Event('dbx:refresh-explorer'))
       else if (item.command === 'toggle-inspector') {
         const tab = activeTab()
         if (tab) { const key = inspectorKey(tab.id); setInspectorOpen(key, toggleInspector(inspectorOpenByTab.value, key)[key] ?? true) }
-      } else if (item.command === 'run') activeConsoleTools.value?.run()
+      } else if (item.command === 'run') {
+        if (activeTab()?.kind === 'nosql-console') window.dispatchEvent(new Event('dbx:nosql-run'))
+        else activeConsoleTools.value?.run()
+      }
       else if (item.command === 'close-tab' && activeTabId.value) closeAndFocus(activeTabId.value)
     }
     close()

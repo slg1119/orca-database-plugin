@@ -8,11 +8,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from 'node:test'
 import { mockHost, mountWorker } from 'orca/testing'
 import type { WorkerModule } from 'orca/testing'
-import type { ConnectionConfig, DriverId } from '../../src/shared/model.ts'
+import type { ConnectionConfig, SqlDriverId } from '../../src/shared/model.ts'
 import type { Connection as SshConnection, Server as SshServer, ServerChannel, TcpipRequestInfo } from 'ssh2'
 
 const pluginRoot = fileURLToPath(new URL('../..', import.meta.url))
-type NetworkDriverId = Exclude<DriverId, 'sqlite'>
+type NetworkDriverId = Exclude<SqlDriverId, 'sqlite'>
 const driverSource: Record<NetworkDriverId, string> = {
   postgres: 'src/worker/drivers/pg.ts',
   mysql: 'src/worker/drivers/mysql.ts',

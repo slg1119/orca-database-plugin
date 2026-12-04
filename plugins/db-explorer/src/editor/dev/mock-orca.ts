@@ -19,7 +19,13 @@ const frameListeners = new Map<string, Set<(payload: any) => void>>()
 const workerListeners = new Map<string, Set<(payload: any) => void>>()
 const storageListeners = new Set<(change: { key: string }) => void>()
 let colorScheme: 'light' | 'dark' = new URLSearchParams(window.location.search).get('theme') === 'dark' ? 'dark' : 'light'
-let documentText = serializeOrcadb({ format: 1, connections: sampleConnections })
+// `?bridge=http://127.0.0.1:47802` sends requests the fake worker lacks to a real worker (dev only).
+const bridge = new URLSearchParams(location.search).get('bridge')
+const bridgeConnections: typeof sampleConnections = bridge ? [
+  { id: 'c-redis001', name: 'Redis · local', driver: 'redis', host: '127.0.0.1', port: 56379, redis: { databaseIndex: 0 } },
+  { id: 'c-mongo001', name: 'MongoDB · local', driver: 'mongodb', host: '127.0.0.1', port: 57017 }
+] : []
+let documentText = serializeOrcadb({ format: 1, connections: [...sampleConnections, ...bridgeConnections] })
 let replaceSessionDocument: ((text: string) => void) | null = null
 
 const themeVariables: Record<'light' | 'dark', Record<string, string>> = {
@@ -117,6 +123,11 @@ const api = {
         return answer
       }
       const handler = fakeWorkerHandlers.get(name)
+      if (!handler && bridge) {
+        const reply = await (await fetch(`${bridge}/request`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, input }) })).json()
+        if (!reply.ok) throw Object.assign(new Error(reply.error.message), { code: reply.error.code })
+        return reply.result
+      }
       if (!handler) throw Object.assign(new Error(`Unknown fake request: ${name}`), { code: 'unknown_method' })
       return await handler(input)
     },

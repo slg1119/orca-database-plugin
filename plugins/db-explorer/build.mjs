@@ -19,7 +19,7 @@ export function workerOptions(root = pluginRoot) {
     outExtension: { '.js': '.mjs' },
     entryNames: 'worker',
     chunkNames: 'chunks/[name]-[hash]',
-    external: ['pg-native', 'cpu-features', '*.node'],
+    external: ['pg-native', 'cpu-features', '*.node', '@aws-sdk/credential-providers', '@mongodb-js/zstd', 'gcp-metadata', 'kerberos', 'mongodb-client-encryption', 'snappy', 'socks'],
     banner: { js: workerBanner },
     preserveSymlinks: true,
     metafile: true

@@ -5,8 +5,8 @@
 <h1 align="center">DB Explorer</h1>
 
 <p align="center">
-  <strong>PostgreSQL · MySQL · Oracle · SQL Server · ClickHouse · SQLite, inside Orca.</strong><br>
-  Schema tree, SQL consoles, result grids and a row inspector in one Orca tab.
+  <strong>PostgreSQL · MySQL · Oracle · SQL Server · ClickHouse · SQLite · Redis · MongoDB, inside Orca.</strong><br>
+  Database trees, consoles, result grids and inspectors in one Orca tab.
 </p>
 
 <p align="center">
@@ -79,6 +79,18 @@ committed and shared with your team.
 - **SQLite**: open a file with `node:sqlite` in Orca's Node 24 worker. Relative paths are resolved
   from the active Orca workspace root; `:memory:` creates a scratch database.
 
+**Redis and MongoDB**
+
+- **Redis**: browse keyspace databases and `SCAN` keys, grouped by `:`; view strings, hashes,
+  lists, sets, sorted sets and streams with TTL and size details. The command console supports
+  one command at a time. Key editing is not supported yet.
+- **MongoDB**: browse databases, collections, views and indexes; filter, sort, project and page
+  documents, then inspect or export them as JSON or CSV. The console supports common `find`,
+  `aggregate`, count, distinct and `db.runCommand` statements. It does not accept JavaScript.
+- MongoDB connection strings can use `mongodb://` or `mongodb+srv://`; credentials are saved in
+  personal settings. Connection strings cannot use an SSH tunnel; use host and port for tunnels.
+- Redis key values are read only. Key deletion and TTL editing are not available yet.
+
 ## Shortcuts
 
 | Action | macOS | Windows / Linux |
@@ -99,7 +111,7 @@ reopen the file.
 
 | Saved in the `.orcadb` file (safe to commit) | Kept only on your machine |
 | --- | --- |
-| Name, driver, host, port, database or service, SQLite file path | Database user |
+| Name, driver, host, port, database or service, SQLite file path, Redis database index, MongoDB URI without credentials and auth source | Database user |
 | Color, read-only flag, schema filter | Password (OS keychain when available) |
 | TLS mode | CA certificate or Oracle wallet path |
 | SSH host and port | SSH user, auth method, key path, password or passphrase |
@@ -163,7 +175,7 @@ orca plugin dev load .
 | `npm run it:down` | Stops the test databases |
 
 The integration tests use PostgreSQL on port 55432, MySQL on 53306, Oracle on 51521, SQL Server
-on 51433, ClickHouse on 58123 and SSH on 52222.
+on 51433, ClickHouse on 58123, SSH on 52222, Redis on 56379 and MongoDB on 57017.
 
 ## License
 

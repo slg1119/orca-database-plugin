@@ -20,7 +20,10 @@ export function restoredTabs(value: unknown, connectionIds: ReadonlySet<string>)
     if (tab.kind === 'connection') return tab.connId === null || typeof tab.connId === 'string' && connectionIds.has(tab.connId)
     if (typeof tab.connId !== 'string' || !connectionIds.has(tab.connId)) return false
     if (tab.kind === 'console') return typeof tab.consoleId === 'string' && /^k-[a-f0-9]{8}$/.test(tab.consoleId)
+    if (tab.kind === 'nosql-console') return typeof tab.consoleId === 'string' && /^n-[a-f0-9]{8}$/.test(tab.consoleId)
     if (tab.kind === 'table') return typeof tab.schema === 'string' && typeof tab.table === 'string'
+    if (tab.kind === 'redis-key') return Number.isInteger(tab.databaseIndex) && Number(tab.databaseIndex) >= 0 && Number(tab.databaseIndex) <= 15 && typeof tab.key === 'string'
+    if (tab.kind === 'mongo-collection') return typeof tab.database === 'string' && typeof tab.collection === 'string'
     if (tab.kind === 'ddl') return typeof tab.schema === 'string' && typeof tab.name === 'string' &&
       (tab.objectKind === 'table' || tab.objectKind === 'view' || tab.objectKind === 'matview')
     return false
