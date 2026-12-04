@@ -9,7 +9,8 @@ import { changeDriver, validateConnection } from './form-model.ts'
 import { SchemaFilter } from './SchemaFilter.tsx'
 
 const drivers: { id: DriverId; label: string }[] = [
-  { id: 'postgres', label: 'PostgreSQL' }, { id: 'mysql', label: 'MySQL' }, { id: 'oracle', label: 'Oracle' }, { id: 'sqlite', label: 'SQLite' }
+  { id: 'postgres', label: 'PostgreSQL' }, { id: 'mysql', label: 'MySQL' }, { id: 'oracle', label: 'Oracle' },
+  { id: 'sqlserver', label: 'SQL Server' }, { id: 'clickhouse', label: 'ClickHouse' }, { id: 'sqlite', label: 'SQLite' }
 ]
 const colors = ['red', 'orange', 'yellow', 'green', 'blue', 'purple'] as const
 

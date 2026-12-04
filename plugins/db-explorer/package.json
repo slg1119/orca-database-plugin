@@ -13,6 +13,7 @@
     "it:down": "docker compose -p dbx-it -f test/integration/docker-compose.yml down -v"
   },
   "dependencies": {
+    "@clickhouse/client": "1.25.0",
     "@codemirror/autocomplete": "6.20.4",
     "@codemirror/commands": "6.11.2",
     "@codemirror/lang-sql": "6.10.0",
@@ -25,7 +26,8 @@
     "oracledb": "26.1.0",
     "pg": "8.23.1",
     "preact": "11.2.0",
-    "ssh2": "1.17.0"
+    "ssh2": "1.17.0",
+    "tedious": "20.4.3"
   },
   "devDependencies": {
     "@types/node": "26.6.11",

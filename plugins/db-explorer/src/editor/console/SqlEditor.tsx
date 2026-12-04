@@ -1,6 +1,6 @@
 import type * as preact from 'preact'
 import { useEffect, useRef } from 'preact/hooks'
-import { sql, MySQL, PLSQL, PostgreSQL, SQLite, type SQLNamespace } from '@codemirror/lang-sql'
+import { sql, MSSQL, MySQL, PLSQL, PostgreSQL, SQLDialect, SQLite, type SQLNamespace } from '@codemirror/lang-sql'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { HighlightStyle, bracketMatching, syntaxHighlighting } from '@codemirror/language'
 import { search, searchKeymap } from '@codemirror/search'
@@ -124,7 +124,12 @@ export function SqlEditor(props: SqlEditorProps): null {
 }
 
 function languageExtension(dialect: Dialect, schema: string | null, completion: CompletionSchema) {
-  const cmDialect = dialect === 'mysql' ? MySQL : dialect === 'oracle' ? PLSQL : dialect === 'sqlite' ? SQLite : PostgreSQL
+  const cmDialect = dialect === 'mysql' ? MySQL
+    : dialect === 'oracle' ? PLSQL
+      : dialect === 'sqlite' ? SQLite
+        : dialect === 'sqlserver' ? MSSQL
+          : dialect === 'clickhouse' ? clickHouseDialect
+            : PostgreSQL
   return sql({
     dialect: cmDialect,
     schema: completion as SQLNamespace,
@@ -132,6 +137,12 @@ function languageExtension(dialect: Dialect, schema: string | null, completion: 
     upperCaseKeywords: true,
   })
 }
+
+const clickHouseDialect = SQLDialect.define({
+  keywords: 'SELECT FROM WHERE GROUP BY HAVING ORDER LIMIT OFFSET WITH AS DISTINCT ALL ANY AND OR NOT IN IS NULL TRUE FALSE JOIN INNER LEFT RIGHT FULL OUTER CROSS ON USING UNION EXCEPT INTERSECT INSERT INTO VALUES UPDATE DELETE CREATE ALTER DROP TABLE VIEW DATABASE SCHEMA MATERIALIZED ENGINE SETTINGS FORMAT ARRAY JOIN ASOF FINAL PREWHERE SAMPLE TTL CODEC ALIAS EPHEMERAL PROJECTION PARTITION PRIMARY KEY POPULATE DICTIONARY LIVE WINDOW REPLACE REFRESH FUNCTION LIFETIME SOURCE LAYOUT RANGE MIN MAX CASE WHEN THEN ELSE END CAST EXISTS BETWEEN LIKE ILIKE GLOBAL LOCAL ANY EVERY TOP SETTINGS UNION ALL',
+  types: 'Int8 Int16 Int32 Int64 Int128 Int256 UInt8 UInt16 UInt32 UInt64 UInt128 UInt256 Float32 Float64 Decimal Date Date32 DateTime DateTime64 String FixedString UUID IPv4 IPv6 Enum8 Enum16 Array Map Tuple Nullable LowCardinality JSON Variant Dynamic Object',
+  identifierQuotes: '`"',
+})
 
 const sqlHighlightStyle = HighlightStyle.define([
   { tag: tags.keyword, color: 'var(--dbx-syntax-keyword)' },
