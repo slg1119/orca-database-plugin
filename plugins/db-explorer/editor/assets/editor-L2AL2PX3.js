@@ -1762,6 +1762,137 @@ function toTsv(rows, header) {
   return lines.join("\n");
 }
 
+// src/editor/shell/logic.ts
+var ACTIVITY_REGISTRY = [
+  { id: "database", label: "Database explorer", icon: "database" },
+  { id: "history", label: "Query history", icon: "history" }
+];
+function buildPaletteIndex(tabs2, connections, roots, treeState, historyByConnection = {}) {
+  const items = tabs2.map((tab) => ({
+    id: `tab:${tab.id}`,
+    kind: "tab",
+    label: tab.title,
+    detail: `${tab.kind} \xB7 ${connections.find((conn) => conn.id === tab.connId)?.name ?? ""}`,
+    tabId: tab.id
+  }));
+  for (const conn of connections) {
+    items.push({
+      id: `connection:${conn.id}`,
+      kind: "connection",
+      label: conn.name,
+      detail: `${driverLabels[conn.driver]} \xB7 Open console`,
+      connId: conn.id
+    });
+    for (const [index, entry] of (historyByConnection[conn.id] ?? []).entries()) {
+      items.push({
+        id: `query:${conn.id}:${entry.at}:${index}`,
+        kind: "query",
+        label: entry.sql.replace(/\s+/g, " ").trim().slice(0, 100) || "(empty query)",
+        detail: `${conn.name} \xB7 Recent query`,
+        connId: conn.id,
+        sql: entry.sql
+      });
+    }
+  }
+  const visit = (nodes) => {
+    for (const node of nodes) {
+      if (node.kind === "object" && node.connId && node.schema && node.name && node.objectKind) {
+        const kind = node.objectKind === "table" ? "table" : "view";
+        items.push({
+          id: `object:${node.id}`,
+          kind,
+          label: node.name,
+          detail: `${connections.find((conn) => conn.id === node.connId)?.name ?? ""} \xB7 ${node.schema} \xB7 ${node.objectKind}`,
+          connId: node.connId,
+          schema: node.schema,
+          name: node.name,
+          objectKind: node.objectKind
+        });
+      }
+      visit(treeState[node.id]?.children ?? node.children ?? []);
+    }
+  };
+  visit(roots);
+  const commands = [
+    ["new-console", "New console", "Create a SQL console"],
+    ["add-connection", "Add connection", "Create a database connection"],
+    ["refresh", "Refresh", "Reload the database explorer"],
+    ["toggle-inspector", "Toggle inspector", "Show or hide the inspector"],
+    ["run", "Run", "Run the active console statement"],
+    ["close-tab", "Close tab", "Close the active editor tab"]
+  ];
+  items.push(...commands.map(([command2, label, detail]) => ({
+    id: `command:${command2}`,
+    kind: "command",
+    label,
+    detail,
+    command: command2
+  })));
+  return items;
+}
+function mergeQueryHistory(...lists) {
+  const merged = /* @__PURE__ */ new Map();
+  for (const list of lists) {
+    for (const entry of list) {
+      const key = `${entry.at}\0${entry.sql}`;
+      const previous = merged.get(key);
+      if (!previous || entry.elapsedMs > previous.elapsedMs) merged.set(key, entry);
+    }
+  }
+  return [...merged.values()].sort((left, right) => Date.parse(right.at) - Date.parse(left.at)).slice(0, LIMITS.historyEntries);
+}
+function subsequenceScore(query, target) {
+  let cursor = 0;
+  let score = 0;
+  let previous = -2;
+  for (const char of query) {
+    const found = target.indexOf(char, cursor);
+    if (found < 0) return null;
+    score += found === previous + 1 ? 8 : Math.max(1, 6 - (found - cursor));
+    if (found === 0 || /[\s._:/-]/.test(target[found - 1] ?? "")) score += 5;
+    previous = found;
+    cursor = found + 1;
+  }
+  return score - Math.max(0, target.length - query.length) * 0.02;
+}
+function filterPaletteIndex(items, query) {
+  const tokens2 = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  if (!tokens2.length) return [...items];
+  return items.map((item, index) => {
+    const label = item.label.toLocaleLowerCase();
+    const detail = item.detail.toLocaleLowerCase();
+    let total = 0;
+    for (const token of tokens2) {
+      const labelScore = subsequenceScore(token, label);
+      const detailScore = subsequenceScore(token, detail);
+      if (labelScore === null && detailScore === null) return null;
+      total += Math.max(labelScore ?? -Infinity, detailScore === null ? -Infinity : detailScore - 5);
+    }
+    return { item, index, score: total };
+  }).filter((result) => result !== null).sort((left, right) => right.score - left.score || left.index - right.index).map((result) => result.item);
+}
+function isInspectorOpen(state, tabId) {
+  return tabId ? state[tabId] ?? true : false;
+}
+function toggleInspector(state, tabId) {
+  if (!tabId) return { ...state };
+  return { ...state, [tabId]: !isInspectorOpen(state, tabId) };
+}
+var driverLabels = { postgres: "PostgreSQL", mysql: "MySQL", oracle: "Oracle" };
+function statusBarContent(input) {
+  const connection = input.connectionName ? [input.connectionName, input.driver ? driverLabels[input.driver] : null, input.serverVersion].filter(Boolean).join(" \xB7 ") : null;
+  const resultParts = [];
+  if (input.rowCount !== null && input.rowCount !== void 0) resultParts.push(`${input.rowCount.toLocaleString()} rows`);
+  if (input.elapsedMs !== null && input.elapsedMs !== void 0 && input.elapsedMs >= 0) resultParts.push(`${input.elapsedMs} ms`);
+  return {
+    connection,
+    schema: input.schema || "\u2014",
+    transaction: input.transactionMode || "Tx: Auto",
+    cursor: input.line && input.column ? `Ln ${input.line}, Col ${input.column}` : null,
+    result: resultParts.length ? resultParts.join(" \xB7 ") : null
+  };
+}
+
 // src/editor/shell/state.ts
 var activeConsoleTools = y3(null);
 var activeActivity = y3("database");
@@ -1771,9 +1902,30 @@ var gridInspectorSelection = y3(null);
 var activeCursor = y3(null);
 var activeResultStatus = y3({ tabId: "", rowCount: null, elapsedMs: null });
 var historyInsertRequest = y3(null);
+var queryHistoryByConnection = y3({});
 var inspectorOpenByTab = y3({});
 function setGridInspectorSelection(value2) {
   gridInspectorSelection.value = value2;
+}
+function mergeConnectionHistory(connId, entries) {
+  const current = queryHistoryByConnection.value[connId] ?? [];
+  const merged = mergeQueryHistory(current, entries);
+  queryHistoryByConnection.value = { ...queryHistoryByConnection.value, [connId]: merged };
+  return merged;
+}
+function selectConsoleForConnection(connId) {
+  const activeConsoleId = activeConsoleTools.value?.conn.id === connId ? activeConsoleTools.value.consoleId : null;
+  let consoleTab = activeConsoleId ? tabs.value.find((tab) => tab.kind === "console" && tab.consoleId === activeConsoleId) : void 0;
+  consoleTab ??= tabs.value.find((tab) => tab.kind === "console" && tab.connId === connId);
+  if (!consoleTab) consoleTab = newConsole(connId);
+  activeTabId.value = consoleTab.id;
+  return consoleTab;
+}
+function openHistoryQuery(connId, sql2) {
+  const consoleTab = selectConsoleForConnection(connId);
+  historyInsertRequest.value = { consoleId: consoleTab.consoleId, sql: sql2, nonce: Date.now() };
+  activeActivity.value = "database";
+  sidebarExpanded.value = true;
 }
 function setInspectorOpen(tabId, open) {
   inspectorOpenByTab.value = { ...inspectorOpenByTab.value, [tabId]: open };
@@ -1833,8 +1985,9 @@ function Explorer({ services: services2, onAddConnection }) {
   const [width, setWidth] = d2(260);
   const [connStates, setConnStates] = d2({});
   const [focusedId, setFocusedId] = d2(null);
-  const [recentQueries, setRecentQueries] = d2([]);
   const [recentOpen, setRecentOpen] = d2(true);
+  const histories = queryHistoryByConnection.value;
+  const recentQueries = w2(() => connections.flatMap((conn) => (histories[conn.id] ?? []).map((entry) => ({ conn, ...entry }))).sort((a5, b4) => Date.parse(b4.at) - Date.parse(a5.at)).slice(0, 3), [connections, histories]);
   A2(() => {
     explorerSnapshot.value = { roots, state };
   }, [roots, state]);
@@ -1843,24 +1996,6 @@ function Explorer({ services: services2, onAddConnection }) {
     window.addEventListener("dbx:refresh-explorer", refresh);
     return () => window.removeEventListener("dbx:refresh-explorer", refresh);
   }, []);
-  A2(() => {
-    let alive = true;
-    const reload = () => {
-      void Promise.all(connections.map(async (conn) => {
-        const value2 = await orca.storage.get(`history:${conn.id}`).catch(() => null);
-        if (!Array.isArray(value2)) return [];
-        return value2.filter((entry) => typeof entry === "object" && entry !== null && typeof entry.sql === "string" && typeof entry.at === "string" && typeof entry.elapsedMs === "number" && typeof entry.ok === "boolean").map((entry) => ({ conn, ...entry }));
-      })).then((groups) => {
-        if (alive) setRecentQueries(groups.flat().sort((a5, b4) => Date.parse(b4.at) - Date.parse(a5.at)).slice(0, 3));
-      });
-    };
-    reload();
-    window.addEventListener("dbx:history-updated", reload);
-    return () => {
-      alive = false;
-      window.removeEventListener("dbx:history-updated", reload);
-    };
-  }, [connections.map((conn) => conn.id).join(":")]);
   A2(() => {
     let alive = true;
     void orca.storage.get("ui:explorerWidth").then((value2) => {
@@ -2011,12 +2146,7 @@ function Explorer({ services: services2, onAddConnection }) {
   const visibleRoots = filterNodes(roots, state, filter);
   const connectionStatus = (id) => connStates[id]?.state ?? "idle";
   function openRecentQuery(connId, sql2) {
-    let tab = tabs.value.find((item) => item.kind === "console" && item.connId === connId);
-    if (!tab) tab = newConsole(connId);
-    activeTabId.value = tab.id;
-    historyInsertRequest.value = { consoleId: tab.consoleId, sql: sql2, nonce: Date.now() };
-    activeActivity.value = "database";
-    sidebarExpanded.value = true;
+    openHistoryQuery(connId, sql2);
   }
   return /* @__PURE__ */ a4("aside", { class: "explorer", style: { width: `${width}px` }, "aria-label": "Database explorer", children: [
     /* @__PURE__ */ a4("div", { class: "explorer-toolbar", children: [
@@ -24672,9 +24802,9 @@ function ConsoleTab(props) {
   const visibleHistory = w2(() => searchHistory(historyEntries, historySearch), [historyEntries, historySearch]);
   const pendingHistoryInsert = historyInsertRequest.value;
   const saveHistory = (entries) => {
-    setHistoryEntries(entries);
-    window.dispatchEvent(new Event("dbx:history-updated"));
-    void orca.storage.set(`history:${conn.id}`, entries).catch((error) => {
+    const merged = mergeConnectionHistory(conn.id, entries);
+    setHistoryEntries(merged);
+    void orca.storage.set(`history:${conn.id}`, merged).catch((error) => {
       services2.notify(`Could not save query history: ${parseAppError(error).message}`, "error");
     });
   };
@@ -24919,9 +25049,10 @@ function ConsoleTab(props) {
           orca.storage.get(`history:${conn.id}`).catch(() => null)
         ]);
         if (disposed) return;
-        setHistoryEntries(Array.isArray(storedHistory) ? storedHistory.filter(
+        const loadedHistory = Array.isArray(storedHistory) ? storedHistory.filter(
           (entry) => typeof entry === "object" && entry !== null && typeof entry.sql === "string" && typeof entry.at === "string" && typeof entry.elapsedMs === "number" && typeof entry.ok === "boolean"
-        ).slice(0, LIMITS.historyEntries) : []);
+        ).slice(0, LIMITS.historyEntries) : [];
+        setHistoryEntries(mergeConnectionHistory(conn.id, loadedHistory));
         if (saved) {
           persistence.observe(saved);
           setSqlText(saved.sql);
@@ -25058,11 +25189,11 @@ function ConsoleTab(props) {
         onPointerDown: (event) => {
           const root2 = consoleRoot.current;
           const toolbar = root2?.querySelector(".dbx-console-toolbar");
-          if (!root2 || !toolbar) return;
-          const bounds = toolbar.getBoundingClientRect();
+          const editorArea = root2?.querySelector(".dbx-editor-area");
+          if (!root2 || !toolbar || !editorArea) return;
           const height = root2.clientHeight - toolbar.offsetHeight - 8;
           if (height < 160) return;
-          splitDrag.current = { pointerId: event.pointerId, top: bounds.bottom, height };
+          splitDrag.current = { pointerId: event.pointerId, top: editorArea.getBoundingClientRect().top, height };
           event.currentTarget.setPointerCapture(event.pointerId);
         },
         onPointerMove: (event) => {
@@ -26488,107 +26619,6 @@ var tabViews = {
   connection: ConnectionView
 };
 
-// src/editor/shell/logic.ts
-var ACTIVITY_REGISTRY = [
-  { id: "database", label: "Database explorer", icon: "database" },
-  { id: "history", label: "Query history", icon: "history" }
-];
-function buildPaletteIndex(tabs2, connections, roots, treeState) {
-  const items = tabs2.map((tab) => ({
-    id: `tab:${tab.id}`,
-    kind: "tab",
-    label: tab.title,
-    detail: `${tab.kind} \xB7 ${connections.find((conn) => conn.id === tab.connId)?.name ?? ""}`,
-    tabId: tab.id
-  }));
-  const visit = (nodes) => {
-    for (const node of nodes) {
-      if (node.kind === "object" && node.connId && node.schema && node.name && node.objectKind) {
-        const kind = node.objectKind === "table" ? "table" : "view";
-        items.push({
-          id: `object:${node.id}`,
-          kind,
-          label: node.name,
-          detail: `${connections.find((conn) => conn.id === node.connId)?.name ?? ""} \xB7 ${node.schema} \xB7 ${node.objectKind}`,
-          connId: node.connId,
-          schema: node.schema,
-          name: node.name,
-          objectKind: node.objectKind
-        });
-      }
-      visit(treeState[node.id]?.children ?? node.children ?? []);
-    }
-  };
-  visit(roots);
-  const commands = [
-    ["new-console", "New console", "Create a SQL console"],
-    ["add-connection", "Add connection", "Create a database connection"],
-    ["refresh", "Refresh", "Reload the database explorer"],
-    ["toggle-inspector", "Toggle inspector", "Show or hide the inspector"],
-    ["run", "Run", "Run the active console statement"],
-    ["close-tab", "Close tab", "Close the active editor tab"]
-  ];
-  items.push(...commands.map(([command2, label, detail]) => ({
-    id: `command:${command2}`,
-    kind: "command",
-    label,
-    detail,
-    command: command2
-  })));
-  return items;
-}
-function subsequenceScore(query, target) {
-  let cursor = 0;
-  let score = 0;
-  let previous = -2;
-  for (const char of query) {
-    const found = target.indexOf(char, cursor);
-    if (found < 0) return null;
-    score += found === previous + 1 ? 8 : Math.max(1, 6 - (found - cursor));
-    if (found === 0 || /[\s._:/-]/.test(target[found - 1] ?? "")) score += 5;
-    previous = found;
-    cursor = found + 1;
-  }
-  return score - Math.max(0, target.length - query.length) * 0.02;
-}
-function filterPaletteIndex(items, query) {
-  const tokens2 = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  if (!tokens2.length) return [...items];
-  return items.map((item, index) => {
-    const label = item.label.toLocaleLowerCase();
-    const detail = item.detail.toLocaleLowerCase();
-    let total = 0;
-    for (const token of tokens2) {
-      const labelScore = subsequenceScore(token, label);
-      const detailScore = subsequenceScore(token, detail);
-      if (labelScore === null && detailScore === null) return null;
-      total += Math.max(labelScore ?? -Infinity, detailScore === null ? -Infinity : detailScore - 5);
-    }
-    return { item, index, score: total };
-  }).filter((result) => result !== null).sort((left, right) => right.score - left.score || left.index - right.index).map((result) => result.item);
-}
-function isInspectorOpen(state, tabId) {
-  return tabId ? state[tabId] ?? true : false;
-}
-function toggleInspector(state, tabId) {
-  if (!tabId) return { ...state };
-  return { ...state, [tabId]: !isInspectorOpen(state, tabId) };
-}
-var driverLabels = { postgres: "PostgreSQL", mysql: "MySQL", oracle: "Oracle" };
-function statusBarContent(input) {
-  const connection = input.connectionName ? [input.connectionName, input.driver ? driverLabels[input.driver] : null, input.serverVersion].filter(Boolean).join(" \xB7 ") : null;
-  const resultParts = [];
-  if (input.rowCount !== null && input.rowCount !== void 0) resultParts.push(`${input.rowCount.toLocaleString()} rows`);
-  if (input.elapsedMs !== null && input.elapsedMs !== void 0 && input.elapsedMs >= 0) resultParts.push(`${input.elapsedMs} ms`);
-  return {
-    connection,
-    schema: input.schema || null,
-    transaction: input.transactionMode || "Tx: Auto",
-    cursor: input.line && input.column ? `Ln ${input.line}, Col ${input.column}` : null,
-    result: resultParts.length ? resultParts.join(" \xB7 ") : null
-  };
-}
-
 // src/editor/shell/WorkspaceShell.tsx
 var svg = (name2) => {
   if (name2 === "database") return /* @__PURE__ */ a4("svg", { viewBox: "0 0 24 24", "aria-hidden": "true", children: [
@@ -26632,7 +26662,7 @@ function closeAndFocus(id) {
   closeTab(id);
   requestAnimationFrame(() => {
     const nextTab = activeTabId.value;
-    document.getElementById(nextTab ? `tab-${nextTab}` : "tab-add")?.focus();
+    document.getElementById(nextTab ? `tab-${nextTab}` : "command-trigger")?.focus();
   });
 }
 function TopToolbar({ onAddConnection }) {
@@ -26662,9 +26692,14 @@ function TopToolbar({ onAddConnection }) {
       ] })
     ] }),
     /* @__PURE__ */ a4("span", { class: "ide-toolbar-divider", "aria-hidden": "true" }),
-    /* @__PURE__ */ a4("label", { class: "toolbar-select connection-picker", children: [
+    /* @__PURE__ */ a4("label", { class: "toolbar-select connection-picker", title: conn ? `${conn.name} \xB7 ${driverLabel(conn)}` : "No connection", children: [
       /* @__PURE__ */ a4("span", { class: connectionClass(conn), "aria-hidden": "true" }),
-      /* @__PURE__ */ a4("select", { "aria-label": "Connection", value: selectedConnId ?? "", disabled: !connections.length, onChange: (event) => selectConnection(event.currentTarget.value), children: [
+      /* @__PURE__ */ a4("span", { class: "connection-picker-copy", "aria-hidden": "true", children: [
+        /* @__PURE__ */ a4("span", { class: "connection-picker-name", children: conn?.name ?? "No connection" }),
+        conn && /* @__PURE__ */ a4("small", { class: "connection-picker-engine", children: driverLabel(conn) })
+      ] }),
+      /* @__PURE__ */ a4("span", { class: "connection-picker-chevron", "aria-hidden": "true", children: "\u2304" }),
+      /* @__PURE__ */ a4("select", { class: "connection-picker-select", "aria-label": "Connection", value: selectedConnId ?? "", disabled: !connections.length, onChange: (event) => selectConnection(event.currentTarget.value), children: [
         !connections.length && /* @__PURE__ */ a4("option", { value: "", children: "No connection" }),
         connections.map((item) => /* @__PURE__ */ a4("option", { value: item.id, children: [
           item.name,
@@ -26697,27 +26732,31 @@ function TopToolbar({ onAddConnection }) {
   ] });
 }
 function ActivitySidebar({ services: services2, onAddConnection }) {
-  const [history2, setHistory] = d2([]);
   const connections = doc.value.connections;
+  const histories = queryHistoryByConnection.value;
+  const history2 = connections.flatMap((conn) => (histories[conn.id] ?? []).map((entry) => ({ conn, ...entry }))).sort((a5, b4) => Date.parse(b4.at) - Date.parse(a5.at));
   const currentActivity = activeActivity.value;
   const expanded = sidebarExpanded.value;
   A2(() => {
     let alive = true;
-    const reload = () => {
-      void Promise.all(connections.map(async (conn) => {
+    const reload = async () => {
+      const loaded = await Promise.all(connections.map(async (conn) => {
         const value2 = await orca.storage.get(`history:${conn.id}`).catch(() => null);
-        if (!Array.isArray(value2)) return [];
-        return value2.filter((entry) => typeof entry === "object" && entry !== null && typeof entry.sql === "string" && typeof entry.at === "string" && typeof entry.elapsedMs === "number" && typeof entry.ok === "boolean").map((entry) => ({ conn, ...entry }));
-      })).then((groups) => {
-        if (alive) setHistory(groups.flat().sort((a5, b4) => Date.parse(b4.at) - Date.parse(a5.at)));
-      });
+        const entries = Array.isArray(value2) ? value2.filter((entry) => typeof entry === "object" && entry !== null && typeof entry.sql === "string" && typeof entry.at === "string" && typeof entry.elapsedMs === "number" && typeof entry.ok === "boolean") : [];
+        return { connId: conn.id, entries };
+      }));
+      if (alive) for (const { connId, entries } of loaded) mergeConnectionHistory(connId, entries);
     };
-    reload();
-    window.addEventListener("dbx:history-updated", reload);
-    if (window.matchMedia("(max-width: 900px)").matches) sidebarExpanded.value = false;
+    void reload();
+    const compact = window.matchMedia("(max-width: 900px)");
+    const collapseOnCompact = () => {
+      if (compact.matches) sidebarExpanded.value = false;
+    };
+    collapseOnCompact();
+    compact.addEventListener("change", collapseOnCompact);
     return () => {
       alive = false;
-      window.removeEventListener("dbx:history-updated", reload);
+      compact.removeEventListener("change", collapseOnCompact);
     };
   }, [connections.map((conn) => conn.id).join(":")]);
   const chooseActivity = (id) => {
@@ -26728,12 +26767,7 @@ function ActivitySidebar({ services: services2, onAddConnection }) {
     }
   };
   function reopenHistory(connId, sql2) {
-    let consoleTab = tabs.value.find((tab) => tab.kind === "console" && tab.connId === connId);
-    if (!consoleTab) consoleTab = newConsole(connId);
-    activeTabId.value = consoleTab.id;
-    historyInsertRequest.value = { consoleId: consoleTab.consoleId, sql: sql2, nonce: Date.now() };
-    activeActivity.value = "database";
-    sidebarExpanded.value = true;
+    openHistoryQuery(connId, sql2);
   }
   return /* @__PURE__ */ a4("div", { class: "workspace-navigation", "data-expanded": expanded ? "true" : "false", children: [
     /* @__PURE__ */ a4("nav", { class: "activity-bar", role: "tablist", "aria-label": "Workspace views", children: [
@@ -26794,7 +26828,7 @@ function EditorWorkspace({ onAddConnection, services: services2 }) {
     return View ? /* @__PURE__ */ a4(View, { tab, conn, services: services2, isActive: tab.id === activeId }) : null;
   }
   return /* @__PURE__ */ a4("main", { class: "editor-workspace", children: [
-    /* @__PURE__ */ a4("div", { class: "tab-strip", role: "tablist", "aria-label": "Open database views", children: [
+    values.length > 0 && /* @__PURE__ */ a4("div", { class: "tab-strip", role: "tablist", "aria-label": "Open database views", children: [
       /* @__PURE__ */ a4("div", { class: "tab-list-scroll", children: values.map((tab) => /* @__PURE__ */ a4("div", { class: `tab-chip ${activeId === tab.id ? "active" : ""}`, role: "presentation", onAuxClick: (event) => {
         if (event.button === 1) {
           event.preventDefault();
@@ -26814,7 +26848,7 @@ function EditorWorkspace({ onAddConnection, services: services2 }) {
       ] }, tab.id)) }),
       connections.length > 0 && /* @__PURE__ */ a4("button", { id: "tab-add", class: "icon-button tab-add", type: "button", "aria-label": "Add connection", title: "Add connection", onClick: onAddConnection, disabled: readOnlyDoc.value, children: "\uFF0B" })
     ] }),
-    /* @__PURE__ */ a4("div", { class: "editor-breadcrumb", "aria-label": "Current location", children: [
+    current && /* @__PURE__ */ a4("div", { class: "editor-breadcrumb", "aria-label": "Current location", children: [
       currentConn && /* @__PURE__ */ a4($, { children: [
         /* @__PURE__ */ a4("span", { children: [
           currentConn.name,
@@ -26823,20 +26857,29 @@ function EditorWorkspace({ onAddConnection, services: services2 }) {
         ] }),
         /* @__PURE__ */ a4("span", { "aria-hidden": "true", children: "\u203A" })
       ] }),
-      (current?.kind === "table" || current?.kind === "ddl") && /* @__PURE__ */ a4($, { children: [
+      (current.kind === "table" || current.kind === "ddl") && /* @__PURE__ */ a4($, { children: [
         /* @__PURE__ */ a4("span", { children: current.schema }),
         /* @__PURE__ */ a4("span", { "aria-hidden": "true", children: "\u203A" }),
         /* @__PURE__ */ a4("strong", { children: current.kind === "table" ? current.table : current.name })
       ] }),
-      current?.kind === "console" && /* @__PURE__ */ a4("strong", { children: current.title }),
-      current?.kind === "connection" && /* @__PURE__ */ a4("strong", { children: current.title })
+      current.kind === "console" && /* @__PURE__ */ a4("strong", { children: current.title }),
+      current.kind === "connection" && /* @__PURE__ */ a4("strong", { children: current.title })
     ] }),
-    /* @__PURE__ */ a4("div", { class: "tab-content", children: values.length > 0 ? values.map((tab) => /* @__PURE__ */ a4("div", { class: "tab-panel", id: `panel-${tab.id}`, role: "tabpanel", "aria-labelledby": `tab-${tab.id}`, hidden: activeId !== tab.id, children: renderTab(tab) }, tab.id)) : /* @__PURE__ */ a4("div", { class: "tab-panel", children: /* @__PURE__ */ a4("div", { class: "empty-view", children: [
+    /* @__PURE__ */ a4("div", { class: "tab-content", children: values.length > 0 ? values.map((tab) => /* @__PURE__ */ a4("div", { class: "tab-panel", id: `panel-${tab.id}`, role: "tabpanel", "aria-labelledby": `tab-${tab.id}`, hidden: activeId !== tab.id, children: renderTab(tab) }, tab.id)) : connections.length === 0 ? /* @__PURE__ */ a4("div", { class: "welcome-state", children: [
+      /* @__PURE__ */ a4("div", { class: "welcome-art", children: [
+        /* @__PURE__ */ a4("span", { children: "\u2318" }),
+        /* @__PURE__ */ a4("i", { children: "\u25A7" })
+      ] }),
+      /* @__PURE__ */ a4("p", { class: "eyebrow", children: "A DATABASE WORKSPACE" }),
+      /* @__PURE__ */ a4("h1", { children: "Bring your databases together." }),
+      /* @__PURE__ */ a4("p", { children: "Add a PostgreSQL, MySQL, or Oracle connection to browse schemas, tables, and database objects." }),
+      /* @__PURE__ */ a4("button", { type: "button", class: "primary large", onClick: onAddConnection, disabled: readOnlyDoc.value, children: "Add connection" })
+    ] }) : /* @__PURE__ */ a4("div", { class: "empty-view", children: [
       /* @__PURE__ */ a4("div", { class: "empty-glyph", children: "\u25C8" }),
       /* @__PURE__ */ a4("h1", { children: "Choose a database object" }),
       /* @__PURE__ */ a4("p", { children: "Open a table, view its DDL, or start a console from the explorer." }),
       /* @__PURE__ */ a4("button", { type: "button", onClick: onAddConnection, disabled: readOnlyDoc.value, children: "Add connection" })
-    ] }) }) })
+    ] }) })
   ] });
 }
 function InspectorPanel({ services: services2 }) {
@@ -26942,7 +26985,7 @@ function InspectorPanel({ services: services2 }) {
 }
 function StatusBar() {
   const current = activeTab();
-  const conn = doc.value.connections.find((item) => item.id === current?.connId);
+  const conn = doc.value.connections.find((item) => item.id === (current?.connId ?? activeConnectionId()));
   const tools = activeConsoleTools.value;
   const metrics = activeResultStatus.value.tabId === current?.id ? activeResultStatus.value : null;
   const cursor = activeCursor.value?.tabId === current?.id ? activeCursor.value : null;
@@ -26961,7 +27004,7 @@ function StatusBar() {
       /* @__PURE__ */ a4("i", { class: connectionClass(conn) }),
       content2.connection
     ] }),
-    content2.schema && /* @__PURE__ */ a4("span", { class: "status-segment", children: content2.schema }),
+    /* @__PURE__ */ a4("span", { class: "status-segment status-schema", children: content2.schema === "\u2014" ? "Schema: \u2014" : `Schema: ${content2.schema}` }),
     content2.transaction && /* @__PURE__ */ a4("span", { class: "status-segment", children: content2.transaction }),
     /* @__PURE__ */ a4("span", { class: "status-spacer" }),
     content2.cursor && /* @__PURE__ */ a4("span", { class: "status-segment", children: content2.cursor }),
@@ -26973,7 +27016,8 @@ function CommandPalette({ onAddConnection }) {
   const [query, setQuery] = d2("");
   const [activeIndex, setActiveIndex] = d2(0);
   const input = T2(null);
-  const items = w2(() => buildPaletteIndex(tabs.value, doc.value.connections, explorerSnapshot.value.roots, explorerSnapshot.value.state), [tabs.value, doc.value.connections, explorerSnapshot.value]);
+  const histories = queryHistoryByConnection.value;
+  const items = w2(() => buildPaletteIndex(tabs.value, doc.value.connections, explorerSnapshot.value.roots, explorerSnapshot.value.state, histories), [tabs.value, doc.value.connections, explorerSnapshot.value, histories]);
   const filtered = w2(() => filterPaletteIndex(items, query), [items, query]);
   function close() {
     setOpen(false);
@@ -27010,6 +27054,11 @@ function CommandPalette({ onAddConnection }) {
   A2(() => setActiveIndex((index) => Math.min(index, Math.max(0, filtered.length - 1))), [filtered.length]);
   function activate(item) {
     if (item.kind === "tab" && item.tabId) activeTabId.value = item.tabId;
+    else if (item.kind === "connection" && item.connId) {
+      selectConsoleForConnection(item.connId);
+      activeActivity.value = "database";
+      sidebarExpanded.value = true;
+    } else if (item.kind === "query" && item.connId && item.sql !== void 0) openHistoryQuery(item.connId, item.sql);
     else if ((item.kind === "table" || item.kind === "view") && item.connId && item.schema && item.name && item.objectKind) {
       if (item.objectKind === "table") openTab({ kind: "table", id: `table:${item.connId}:${item.schema}:${item.name}`, connId: item.connId, schema: item.schema, table: item.name, title: item.name });
       else openTab({ kind: "ddl", id: `ddl:${item.connId}:${item.schema}:${item.name}:${item.objectKind}`, connId: item.connId, schema: item.schema, name: item.name, objectKind: item.objectKind, title: `DDL: ${item.name}` });
