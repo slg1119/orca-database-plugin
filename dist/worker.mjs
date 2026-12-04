@@ -1,4 +1,7 @@
 import { createRequire as __cr } from 'node:module'; import { fileURLToPath as __fu } from 'node:url'; import { dirname as __dn } from 'node:path'; const require = __cr(import.meta.url); const __filename = __fu(import.meta.url); const __dirname = __dn(__filename);
+import {
+  sanitizeMongoUri
+} from "./chunks/chunk-45RXX2QE.mjs";
 import "./chunks/chunk-HYEVY5WW.mjs";
 
 // src/shared/protocol.ts
@@ -881,6 +884,867 @@ function registerMetaHandlers(context) {
   });
 }
 
+// src/shared/nosql/redis.ts
+var readCommands = /* @__PURE__ */ new Set([
+  "GET",
+  "MGET",
+  "STRLEN",
+  "GETRANGE",
+  "GETBIT",
+  "BITCOUNT",
+  "BITPOS",
+  "HGET",
+  "HMGET",
+  "HGETALL",
+  "HEXISTS",
+  "HKEYS",
+  "HVALS",
+  "HLEN",
+  "HSCAN",
+  "LLEN",
+  "LRANGE",
+  "LINDEX",
+  "SCARD",
+  "SMEMBERS",
+  "SISMEMBER",
+  "SMISMEMBER",
+  "SSCAN",
+  "ZCARD",
+  "ZRANGE",
+  "ZREVRANGE",
+  "ZRANK",
+  "ZREVRANK",
+  "ZSCORE",
+  "ZMSCORE",
+  "ZSCAN",
+  "XLEN",
+  "XRANGE",
+  "XREVRANGE",
+  "TYPE",
+  "TTL",
+  "PTTL",
+  "EXISTS",
+  "DBSIZE",
+  "INFO",
+  "PING",
+  "TIME",
+  "SCAN"
+]);
+function commandError(message) {
+  return Object.assign(new Error(message), { code: "invalid" });
+}
+function parseRedisCommand(line) {
+  if (typeof line !== "string" || !line.trim()) throw commandError("Enter one Redis command");
+  if (/[\r\n]/.test(line)) throw commandError("Run one Redis command at a time");
+  const tokens = [];
+  let token = "";
+  let quote = null;
+  let escaped = false;
+  let started = false;
+  for (const char of line.trim()) {
+    if (escaped) {
+      token += char === "n" ? "\n" : char === "r" ? "\r" : char === "t" ? "	" : char;
+      escaped = false;
+      started = true;
+    } else if (char === "\\") {
+      escaped = true;
+      started = true;
+    } else if (quote) {
+      if (char === quote) quote = null;
+      else token += char;
+      started = true;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      started = true;
+    } else if (/\s/.test(char)) {
+      if (started) tokens.push(token), token = "", started = false;
+    } else {
+      token += char;
+      started = true;
+    }
+  }
+  if (escaped) throw commandError("Command ends with an incomplete escape");
+  if (quote) throw commandError("Command contains an unclosed quote");
+  if (started) tokens.push(token);
+  const name = tokens.shift()?.toUpperCase();
+  if (!name) throw commandError("Enter one Redis command");
+  return { name, args: tokens };
+}
+function redisCommandRequiresConfirmation(command) {
+  return !isRedisReadCommand(command);
+}
+function isRedisReadCommand(command) {
+  if (command.name === "MEMORY") return command.args[0]?.toUpperCase() === "USAGE";
+  if (command.name === "COMMAND") return command.args[0]?.toUpperCase() === "INFO";
+  if (command.name === "SCRIPT") return command.args[0]?.toUpperCase() === "EXISTS";
+  return readCommands.has(command.name);
+}
+function formatRedisString(value) {
+  try {
+    return { text: JSON.stringify(JSON.parse(value), null, 2), json: true };
+  } catch {
+    return { text: value, json: false };
+  }
+}
+
+// src/shared/nosql/mongodb.ts
+function invalid(message) {
+  return Object.assign(new Error(message), { code: "invalid" });
+}
+function splitArguments(source) {
+  const values = [];
+  let start = 0;
+  let depth = 0;
+  let quote = "";
+  let escaped = false;
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source[index];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (quote) {
+      if (char === "\\") escaped = true;
+      else if (char === quote) quote = "";
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      continue;
+    }
+    if (char === "{" || char === "[" || char === "(") depth += 1;
+    else if (char === "}" || char === "]" || char === ")") depth -= 1;
+    else if (char === "," && depth === 0) {
+      values.push(source.slice(start, index).trim());
+      start = index + 1;
+    }
+    if (depth < 0) throw invalid("Mongo statement has unbalanced delimiters");
+  }
+  if (quote || depth !== 0) throw invalid("Mongo statement has unbalanced quotes or delimiters");
+  const last = source.slice(start).trim();
+  if (last) values.push(last);
+  return values;
+}
+function readCall(source, offset) {
+  if (source[offset] !== "(") throw invalid("Expected a method call");
+  let depth = 0;
+  let quote = "";
+  let escaped = false;
+  for (let index = offset; index < source.length; index += 1) {
+    const char = source[index];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (quote) {
+      if (char === "\\") escaped = true;
+      else if (char === quote) quote = "";
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      continue;
+    }
+    if (char === "(") depth += 1;
+    else if (char === ")") {
+      depth -= 1;
+      if (depth === 0) return { args: splitArguments(source.slice(offset + 1, index)), end: index + 1 };
+    }
+  }
+  throw invalid("Mongo statement contains an unclosed method call");
+}
+async function parseMongoEjson(source, label = "Mongo argument") {
+  try {
+    const { EJSON, Double, Int32 } = await import("./chunks/bson.node-7GSTOUP5.mjs");
+    const value = normalizeEjsonNumbers(EJSON.parse(source, { relaxed: false }), Int32, Double);
+    assertNoServerJavaScript(value);
+    return value;
+  } catch {
+    throw invalid(`${label} must be valid relaxed EJSON`);
+  }
+}
+function normalizeEjsonNumbers(value, Int32, Double) {
+  if (value instanceof Int32 || value instanceof Double) return value.valueOf();
+  if (Array.isArray(value)) return value.map((item) => normalizeEjsonNumbers(item, Int32, Double));
+  if (typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype) {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, normalizeEjsonNumbers(item, Int32, Double)]));
+  }
+  return value;
+}
+function assertNoServerJavaScript(value) {
+  if (Array.isArray(value)) {
+    for (const item of value) assertNoServerJavaScript(item);
+  } else if (typeof value === "object" && value !== null) {
+    for (const [key, item] of Object.entries(value)) {
+      if (key === "$where" || key === "$function" || key === "$accumulator") {
+        throw invalid("Server-side JavaScript expressions are not supported");
+      }
+      assertNoServerJavaScript(item);
+    }
+  }
+}
+function record(value, label) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw invalid(`${label} must be an object`);
+  return value;
+}
+async function objectArgument(args, index, label, fallback = {}) {
+  const source = args[index];
+  if (!source) return fallback;
+  return record(await parseMongoEjson(source, label), label);
+}
+async function arrayArgument(args, index, label) {
+  const source = args[index];
+  if (!source) throw invalid(`${label} is required`);
+  const value = await parseMongoEjson(source, label);
+  if (!Array.isArray(value)) throw invalid(`${label} must be an array`);
+  return value;
+}
+var readCommands2 = /* @__PURE__ */ new Set([
+  "ping",
+  "buildinfo",
+  "serverstatus",
+  "dbstats",
+  "collstats",
+  "listdatabases",
+  "listcollections",
+  "connectionstatus",
+  "find",
+  "count",
+  "distinct",
+  "hello",
+  "ismaster"
+]);
+function mongoCommandIsReadOnly(statement) {
+  if (statement.kind === "insertOne" || statement.kind === "updateMany" || statement.kind === "deleteMany" || statement.kind === "drop") return false;
+  if (statement.kind === "aggregate") return !statement.pipeline.some(
+    (stage) => typeof stage === "object" && stage !== null && ("$out" in stage || "$merge" in stage)
+  );
+  if (statement.kind === "runCommand") {
+    const name = Object.keys(statement.command)[0]?.toLowerCase() ?? "";
+    if (name === "aggregate") {
+      const pipeline = statement.command.pipeline;
+      return !Array.isArray(pipeline) || !pipeline.some(
+        (stage) => typeof stage === "object" && stage !== null && ("$out" in stage || "$merge" in stage)
+      );
+    }
+    return readCommands2.has(name);
+  }
+  return true;
+}
+function mongoStatementRequiresConfirmation(statement) {
+  return !mongoCommandIsReadOnly(statement);
+}
+async function parseMongoStatement(input) {
+  const source = input.trim().replace(/;\s*$/, "");
+  if (/^show\s+collections$/i.test(source)) return { kind: "show-collections" };
+  if (!source) throw invalid("Enter one Mongo statement");
+  const commandMatch = /^db\.runCommand\s*/.exec(source);
+  if (commandMatch) {
+    const call = readCall(source, commandMatch[0].length);
+    if (source.slice(call.end).trim()) throw invalid("Only one Mongo statement can run at a time");
+    return { kind: "runCommand", command: record(await parseMongoEjson(call.args[0] ?? "", "Command"), "Command") };
+  }
+  const methodMatch = /^db\.([A-Za-z_][\w$]*)\.(findOne|find|aggregate|countDocuments|distinct|insertOne|updateMany|deleteMany|drop)\s*/.exec(source);
+  if (!methodMatch) throw invalid("Supported statements: find, findOne, aggregate, countDocuments, distinct, db.runCommand, and show collections");
+  const collection = methodMatch[1];
+  let kind = methodMatch[2];
+  const initial = readCall(source, methodMatch[0].length);
+  let rest = source.slice(initial.end).trim();
+  const args = initial.args;
+  let sort;
+  let projection;
+  let limit;
+  if (rest && kind !== "find" && kind !== "findOne") throw invalid("Cursor methods can only follow find or findOne");
+  while (rest) {
+    const next = /^\.(sort|project|limit)\s*/.exec(rest);
+    if (!next) throw invalid("Unsupported Mongo cursor method");
+    const call = readCall(rest, next[0].length);
+    if (next[1] === "sort") sort = await objectArgument(call.args, 0, "Sort");
+    else if (next[1] === "project") projection = await objectArgument(call.args, 0, "Projection");
+    else {
+      const parsed = Number(call.args[0]);
+      if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > 1e5) throw invalid("Limit must be an integer from 0 to 100000");
+      limit = parsed;
+    }
+    rest = rest.slice(call.end).trim();
+  }
+  if (kind === "find" || kind === "findOne") {
+    if (args.length > (kind === "find" ? 2 : 1)) throw invalid(`${kind} accepts ${kind === "find" ? "a filter and optional projection" : "one filter"}`);
+    const selectedProjection = projection ?? (kind === "find" && args[1] ? await objectArgument(args, 1, "Projection") : void 0);
+    return { kind, collection, filter: await objectArgument(args, 0, "Filter"), ...sort ? { sort } : {}, ...selectedProjection ? { projection: selectedProjection } : {}, ...limit !== void 0 ? { limit } : {} };
+  }
+  if (kind === "aggregate") {
+    if (args.length !== 1) throw invalid("aggregate accepts one pipeline");
+    return { kind, collection, pipeline: await arrayArgument(args, 0, "Pipeline") };
+  }
+  if (kind === "countDocuments") {
+    if (args.length > 1) throw invalid("countDocuments accepts one filter");
+    return { kind, collection, filter: await objectArgument(args, 0, "Filter") };
+  }
+  if (kind === "distinct") {
+    if (args.length < 1 || args.length > 2) throw invalid("distinct accepts a field and optional filter");
+    const field = await parseMongoEjson(args[0] ?? "", "Field");
+    if (typeof field !== "string" || !field) throw invalid("Field must be a string");
+    return { kind, collection, field, filter: await objectArgument(args, 1, "Filter") };
+  }
+  if (kind === "insertOne") {
+    if (args.length !== 1) throw invalid("insertOne accepts one document");
+    return { kind, collection, document: await objectArgument(args, 0, "Document") };
+  }
+  if (kind === "updateMany") {
+    if (args.length !== 2) throw invalid("updateMany accepts a filter and update");
+    return { kind, collection, filter: await objectArgument(args, 0, "Filter"), update: await objectArgument(args, 1, "Update") };
+  }
+  if (kind === "deleteMany") {
+    if (args.length > 1) throw invalid("deleteMany accepts one filter");
+    return { kind, collection, filter: await objectArgument(args, 0, "Filter") };
+  }
+  if (kind === "drop") {
+    if (args.length) throw invalid("drop does not accept arguments");
+    return { kind, collection };
+  }
+  throw invalid(`Unsupported Mongo method: ${kind}`);
+}
+
+// src/worker/drivers/index.ts
+var cache = /* @__PURE__ */ new Map();
+var testDrivers = /* @__PURE__ */ new Map();
+async function loadDriver(id) {
+  const testDriver = testDrivers.get(id);
+  if (testDriver) return testDriver;
+  const cached = cache.get(id);
+  if (cached) return cached;
+  const load = async () => {
+    let module;
+    switch (id) {
+      case "postgres":
+        module = await import("./chunks/pg-JWCXSTCL.mjs");
+        break;
+      case "mysql":
+        module = await import("./chunks/mysql-YEUQU5OK.mjs");
+        break;
+      case "oracle":
+        module = await import("./chunks/oracle-35IIKWLU.mjs");
+        break;
+    }
+    if (module.default.id !== id) throw new Error(`Driver module ${id} exported ${module.default.id}`);
+    return module.default;
+  };
+  const pending = load();
+  cache.set(id, pending);
+  try {
+    return await pending;
+  } catch (error) {
+    cache.delete(id);
+    throw error;
+  }
+}
+async function loadNoSqlDriver(id) {
+  switch (id) {
+    case "redis": {
+      const module = await import("./chunks/redis-driver-PZL5GZPQ.mjs");
+      return { id, open: module.openRedis, describeError: module.describeRedisError };
+    }
+    case "mongodb": {
+      const module = await import("./chunks/mongodb-driver-2VKKP6CH.mjs");
+      return { id, open: module.openMongo, describeError: module.describeMongoError };
+    }
+  }
+}
+
+// src/worker/handlers/nosql.ts
+var MAX_PAGE = LIMITS.pageRows;
+var TEXT_LIMIT = LIMITS.truncateTextChars;
+function requiredText4(value, label) {
+  if (typeof value !== "string" || !value.trim()) throw appError("invalid", `${label} is required`);
+  return value;
+}
+function requireNoSqlConn(value, driver) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw appError("invalid", "Connection is required");
+  const conn = value;
+  if (!conn.id || !conn.name || conn.driver !== "redis" && conn.driver !== "mongodb" || driver && conn.driver !== driver) {
+    throw appError("invalid", "NoSQL connection settings are incomplete");
+  }
+  if (!conn.host && !(conn.driver === "mongodb" && conn.mongodb?.connectionString)) throw appError("invalid", "Host is required");
+  if (conn.driver === "mongodb" && conn.mongodb?.connectionString && conn.ssh) throw appError("invalid", "Use host and port to connect through an SSH tunnel");
+  if (!Number.isInteger(conn.port) || conn.port < 1 || conn.port > 65535) throw appError("invalid", "Port is invalid");
+  return conn;
+}
+function driverFailure2(driver, error, hasPassword) {
+  if (error && typeof error === "object" && error.code === "action_failed") return error;
+  const info = driver.describeError(error);
+  if (info.code === "auth_failed" && !hasPassword) return appError("needs_password", "Enter the database password and try again");
+  return appError(info.code, info.message);
+}
+async function withNoSql(context, conn, work) {
+  return context.sessions.withTarget(conn, "console", async (target, credentials) => {
+    const driver = await loadNoSqlDriver(conn.driver);
+    let connection;
+    try {
+      connection = await driver.open(target, conn);
+      return await work(connection, driver);
+    } catch (error) {
+      throw driverFailure2(driver, error, credentials.hasPassword);
+    } finally {
+      if (connection) await connection.close().catch(() => {
+      });
+    }
+  });
+}
+function cell(value) {
+  if (value === null || value === void 0) return null;
+  if (typeof value === "boolean" || typeof value === "number") return value;
+  let text;
+  if (typeof value === "string") text = value;
+  else {
+    try {
+      text = JSON.stringify(value) ?? String(value);
+    } catch {
+      text = String(value);
+    }
+  }
+  return text.length > TEXT_LIMIT ? { t: "trunc", text: text.slice(0, TEXT_LIMIT), length: text.length } : text;
+}
+function databaseIndex(value) {
+  const index = Number(value);
+  if (!Number.isInteger(index) || index < 0 || index > 15) throw appError("invalid", "Redis database index must be from 0 to 15");
+  return index;
+}
+function pageCount(value, fallback = MAX_PAGE) {
+  const count = Number(value ?? fallback);
+  if (!Number.isInteger(count) || count < 1 || count > MAX_PAGE) throw appError("invalid", `Page size must be from 1 to ${MAX_PAGE}`);
+  return count;
+}
+function pageOffset(value) {
+  const offset = Number(value ?? 0);
+  if (!Number.isSafeInteger(offset) || offset < 0) throw appError("invalid", "Page offset must be a non-negative integer");
+  return offset;
+}
+function parseKeyspace(info) {
+  const databases = [];
+  for (const line of info.split(/\r?\n/)) {
+    const match = /^db(\d+):(.+)$/.exec(line);
+    if (!match) continue;
+    const fields = Object.fromEntries(match[2].split(",").map((part) => {
+      const [key, value] = part.split("=");
+      return [key, Number(value)];
+    }));
+    databases.push({ index: Number(match[1]), keys: Number(fields.keys ?? 0), expires: Number(fields.expires ?? 0) });
+  }
+  return databases.sort((a, b) => a.index - b.index);
+}
+function infoForKey(info) {
+  return { key: info.key, type: info.type, ttl: info.ttl };
+}
+async function inspectRedisKey(connection, database, key, cursor, offset, count) {
+  await connection.select(database);
+  const client = connection.client;
+  const type = await client.type(key);
+  const ttl = Number(await client.ttl(key));
+  let length = null;
+  let memoryBytes = null;
+  try {
+    const memory = await client.call("MEMORY", "USAGE", key);
+    memoryBytes = memory == null ? null : Number(memory);
+  } catch {
+  }
+  let columns = [];
+  let rows = [];
+  let textValue = null;
+  let jsonValue = null;
+  let nextCursor = null;
+  let hasMore = false;
+  if (type === "string") {
+    const value = await client.get(key);
+    textValue = value;
+    if (value !== null) {
+      const formatted = formatRedisString(value);
+      if (formatted.json) jsonValue = formatted.text;
+      length = Number(await client.strlen(key));
+    }
+  } else if (type === "hash") {
+    length = Number(await client.hlen(key));
+    const [next, values] = await client.hscan(key, cursor ?? "0", "COUNT", String(count));
+    nextCursor = next === "0" ? null : next;
+    hasMore = nextCursor !== null;
+    columns = [{ name: "Field", type: "text" }, { name: "Value", type: "text" }];
+    for (let index = 0; index < values.length; index += 2) rows.push([cell(values[index]), cell(values[index + 1])]);
+  } else if (type === "list") {
+    length = Number(await client.llen(key));
+    const start = offset;
+    const values = await client.lrange(key, start, start + count - 1);
+    columns = [{ name: "Index", type: "integer" }, { name: "Value", type: "text" }];
+    rows = values.map((value, index) => [start + index, cell(value)]);
+    hasMore = start + values.length < length;
+  } else if (type === "set") {
+    length = Number(await client.scard(key));
+    const [next, values] = await client.sscan(key, cursor ?? "0", "COUNT", String(count));
+    nextCursor = next === "0" ? null : next;
+    hasMore = nextCursor !== null;
+    columns = [{ name: "Member", type: "text" }];
+    rows = values.map((value) => [cell(value)]);
+  } else if (type === "zset") {
+    length = Number(await client.zcard(key));
+    const start = offset;
+    const values = await client.zrange(key, start, start + count - 1, "WITHSCORES");
+    columns = [{ name: "Member", type: "text" }, { name: "Score", type: "number" }];
+    for (let index = 0; index < values.length; index += 2) rows.push([cell(values[index]), cell(Number(values[index + 1]))]);
+    hasMore = start + rows.length < length;
+  } else if (type === "stream") {
+    length = Number(await client.xlen(key));
+    const start = cursor ? `(${cursor}` : "-";
+    const values = await client.xrange(key, start, "+", "COUNT", count);
+    columns = [{ name: "ID", type: "stream-id" }, { name: "Fields", type: "json" }];
+    rows = values.map(([id, fields]) => [cell(id), cell(Object.fromEntries(Array.from({ length: Math.floor(fields.length / 2) }, (_, index) => [fields[index * 2], fields[index * 2 + 1]])))]);
+    if (values.length === count) {
+      nextCursor = values.at(-1)?.[0] ?? null;
+      hasMore = true;
+    }
+  }
+  return { type, ttl, length, memoryBytes, textValue, jsonValue, columns, rows, nextCursor, hasMore };
+}
+async function objectInput(source, label) {
+  if (!source?.trim()) return {};
+  const value = await parseMongoEjson(source, label);
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw appError("invalid", `${label} must be an object`);
+  return value;
+}
+function bsonText(value) {
+  try {
+    return JSON.stringify(value, null, 2) ?? String(value);
+  } catch {
+    return String(value);
+  }
+}
+function mongoColumns(documents) {
+  const names = [...new Set(documents.flatMap((document) => Object.keys(document)))];
+  return names.map((name) => {
+    const value = documents.find((document) => name in document)?.[name];
+    const type = value === null ? "null" : Array.isArray(value) ? "array" : value instanceof Date ? "date" : typeof value === "object" ? "document" : typeof value;
+    return { name, type };
+  });
+}
+function requestedMongoColumns(value) {
+  if (value === void 0) return void 0;
+  if (!Array.isArray(value) || value.length > 1e3) throw appError("invalid", "MongoDB column list is invalid");
+  const seen = /* @__PURE__ */ new Set();
+  return value.map((item) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw appError("invalid", "MongoDB column list is invalid");
+    const candidate = item;
+    if (typeof candidate.name !== "string" || !candidate.name || candidate.name.length > 1024 || seen.has(candidate.name) || typeof candidate.type !== "string" || candidate.type.length > 128) {
+      throw appError("invalid", "MongoDB column list is invalid");
+    }
+    seen.add(candidate.name);
+    return { name: candidate.name, type: candidate.type };
+  });
+}
+function mongoRows(columns, documents) {
+  return documents.map((document) => columns.map((column) => {
+    const value = document[column.name];
+    if (value !== null && typeof value === "object") return cell(bsonText(value));
+    return cell(value);
+  }));
+}
+function mongoDocuments(answer) {
+  if (Array.isArray(answer)) return answer.filter((item) => typeof item === "object" && item !== null && !Array.isArray(item));
+  if (typeof answer === "object" && answer !== null) return [answer];
+  return [];
+}
+function gridForValue(value, summary) {
+  const documents = mongoDocuments(value);
+  if (documents.length) {
+    const columns = mongoColumns(documents);
+    return { columns, rows: mongoRows(columns, documents), summary };
+  }
+  if (Array.isArray(value)) {
+    const columns = [{ name: "Value", type: "json" }];
+    return { columns, rows: value.map((item) => [cell(item)]), summary };
+  }
+  if (typeof value === "object" && value !== null) {
+    const entries = Object.entries(value);
+    const columns = [{ name: "Field", type: "text" }, { name: "Value", type: "json" }];
+    return { columns, rows: entries.map(([key, item]) => [cell(key), cell(item)]), summary };
+  }
+  return { columns: [{ name: "Result", type: typeof value }], rows: [[cell(value)]], summary };
+}
+function mongoCollection(connection, database, collection) {
+  return connection.db(database || "test").collection(collection);
+}
+async function executeMongoStatement(connection, database, source, readOnly, confirmed) {
+  const statement = await parseMongoStatement(source);
+  const requiresConfirmation = mongoStatementRequiresConfirmation(statement);
+  if (readOnly && !mongoCommandIsReadOnly(statement)) throw appError("read_only", "This MongoDB command is blocked on a read-only connection");
+  if (requiresConfirmation && !confirmed) throw appError("confirm_required", "This MongoDB statement can change or remove data");
+  const db = connection.db(database || "test");
+  if (statement.kind === "show-collections") {
+    const rows = await db.listCollections({}, { nameOnly: true }).toArray();
+    return { columns: [{ name: "Collection", type: "text" }], rows: rows.map((item) => [cell(item.name)]), summary: `${rows.length} collections` };
+  }
+  if (statement.kind === "runCommand") return gridForValue(await db.command(statement.command), "Command completed");
+  const collection = db.collection(statement.collection);
+  if (statement.kind === "find" || statement.kind === "findOne") {
+    const limit = statement.kind === "findOne" ? 1 : Math.min(statement.limit ?? 500, 5e3);
+    const documents = await collection.find(statement.filter, statement.projection ? { projection: statement.projection } : {}).sort(statement.sort ?? {}).limit(limit).toArray();
+    const columns = mongoColumns(documents);
+    return { columns, rows: mongoRows(columns, documents), summary: `${documents.length} documents` };
+  }
+  if (statement.kind === "aggregate") {
+    const documents = await collection.aggregate(statement.pipeline, { maxTimeMS: 3e4 }).limit(5e3).toArray();
+    const plain = documents.map((value) => value);
+    const columns = mongoColumns(plain);
+    return { columns, rows: mongoRows(columns, plain), summary: `${plain.length} documents` };
+  }
+  if (statement.kind === "countDocuments") return gridForValue(await collection.countDocuments(statement.filter), "Count");
+  if (statement.kind === "distinct") return gridForValue(await collection.distinct(statement.field, statement.filter), "Distinct values");
+  if (statement.kind === "insertOne") {
+    const result = await collection.insertOne(statement.document);
+    return gridForValue({ acknowledged: result.acknowledged, insertedId: result.insertedId }, "Document inserted");
+  }
+  if (statement.kind === "updateMany") {
+    const result = await collection.updateMany(statement.filter, statement.update);
+    return gridForValue({ matchedCount: result.matchedCount, modifiedCount: result.modifiedCount }, "Documents updated");
+  }
+  if (statement.kind === "deleteMany") {
+    const result = await collection.deleteMany(statement.filter);
+    return gridForValue({ deletedCount: result.deletedCount }, "Documents deleted");
+  }
+  await collection.drop();
+  return { columns: [{ name: "Result", type: "text" }], rows: [[cell("Collection dropped")]], summary: "Collection dropped" };
+}
+async function* mongoExportRows(connection, database, collectionName, filter, sort, projection, format) {
+  const cursor = mongoCollection(connection, database, collectionName).find(filter, { ...Object.keys(projection).length ? { projection } : {} }).sort(sort).limit(LIMITS.exportMaxRows + 1);
+  try {
+    for await (const document of cursor) {
+      const plain = document;
+      if (format === "json") yield [bsonText(plain)];
+      else yield Object.values(plain).map((value) => value === null || ["string", "number", "boolean"].includes(typeof value) ? value : bsonText(value));
+    }
+  } finally {
+    await cursor.close().catch(() => {
+    });
+  }
+}
+async function mongoCsvColumns(connection, database, collectionName, filter, sort, projection) {
+  const cursor = mongoCollection(connection, database, collectionName).find(filter, { ...Object.keys(projection).length ? { projection } : {} }).sort(sort).limit(LIMITS.exportMaxRows);
+  const names = /* @__PURE__ */ new Set();
+  try {
+    for await (const document of cursor) {
+      for (const name of Object.keys(document)) names.add(name);
+    }
+  } finally {
+    await cursor.close().catch(() => {
+    });
+  }
+  return [...names].map((name) => ({ name, type: "value" }));
+}
+async function* mongoCsvExportRows(connection, database, collectionName, filter, sort, projection, columns) {
+  const cursor = mongoCollection(connection, database, collectionName).find(filter, { ...Object.keys(projection).length ? { projection } : {} }).sort(sort).limit(LIMITS.exportMaxRows + 1);
+  try {
+    for await (const document of cursor) {
+      const plain = document;
+      yield columns.map((column) => {
+        const value = plain[column.name];
+        return value !== null && typeof value === "object" ? bsonText(value) : value ?? null;
+      });
+    }
+  } finally {
+    await cursor.close().catch(() => {
+    });
+  }
+}
+function registerNoSqlHandlers(context) {
+  const { orca } = context;
+  orca.panels.handle("redis.test", async (input) => {
+    const conn = requireNoSqlConn(input?.conn, "redis");
+    const started = Date.now();
+    return withNoSql(context, conn, async (connection) => ({ serverVersion: connection.serverVersion, latencyMs: Math.max(0, Date.now() - started) }));
+  });
+  orca.panels.handle("redis.databases", async (input) => {
+    const conn = requireNoSqlConn(input?.conn, "redis");
+    return withNoSql(context, conn, async (connection) => {
+      const redis = connection;
+      const info = await redis.client.info("keyspace");
+      return { databases: parseKeyspace(info) };
+    });
+  });
+  orca.panels.handle("redis.keys", async (input) => {
+    const conn = requireNoSqlConn(input?.conn, "redis");
+    const index = databaseIndex(input.databaseIndex);
+    const pattern = typeof input.pattern === "string" && input.pattern.trim() ? input.pattern.trim() : "*";
+    if (pattern.length > 256) throw appError("invalid", "Redis key pattern is too long");
+    const count = pageCount(input.count);
+    const cursor = typeof input.cursor === "string" ? input.cursor : "0";
+    return withNoSql(context, conn, async (connection) => {
+      const redis = connection;
+      await redis.select(index);
+      const [next, keys] = await redis.client.scan(cursor, "MATCH", pattern, "COUNT", String(count));
+      const pipeline = redis.client.pipeline();
+      for (const key of keys) pipeline.type(key).ttl(key);
+      const metadata = await pipeline.exec() ?? [];
+      const values = keys.map((key, position) => ({
+        key,
+        type: String(metadata[position * 2]?.[1] ?? "unknown"),
+        ttl: Number(metadata[position * 2 + 1]?.[1] ?? -2)
+      }));
+      return { keys: values.map(infoForKey), nextCursor: next === "0" ? null : next };
+    });
+  });
+  orca.panels.handle("redis.key", async (input) => {
+    const conn = requireNoSqlConn(input?.conn, "redis");
+    const index = databaseIndex(input.databaseIndex);
+    const key = requiredText4(input.key, "Key");
+    const cursor = typeof input.cursor === "string" ? input.cursor : void 0;
+    return withNoSql(context, conn, (connection) => inspectRedisKey(connection, index, key, cursor, pageOffset(input.offset), pageCount(input.count)));
+  });
+  orca.panels.handle("redis.command", async (input) => {
+    const conn = requireNoSqlConn(input?.conn, "redis");
+    const command = parseRedisCommand(requiredText4(input.command, "Command"));
+    const readCommand = isRedisReadCommand(command);
+    if (conn.readOnly && !readCommand) throw appError("read_only", "This Redis command is blocked on a read-only connection");
+    if (!readCommand && !command.name) throw appError("invalid", "Redis command is not supported");
+    if (redisCommandRequiresConfirmation(command) && !input.confirmed) throw appError("confirm_required", `Confirm Redis ${command.name} before continuing`);
+    return withNoSql(context, conn, async (connection) => {
+      const redis = connection;
+      const value = await redis.client.call(command.name, ...command.args);
+      const values = Array.isArray(value) ? value : [value];
+      const columns = [{ name: "Result", type: "text" }];
+      const rows = values.map((item) => [cell(item)]);
+      return { columns, rows, summary: `${command.name} completed` };
+    });
+  });
+  orca.panels.handle("mongo.test", async (input) => {
+    const conn = requireNoSqlConn(input?.conn, "mongodb");
+    const started = Date.now();
+    return withNoSql(context, conn, async (connection) => ({ serverVersion: connection.serverVersion, latencyMs: Math.max(0, Date.now() - started) }));
+  });
+  orca.panels.handle("mongo.databases", async (input) => {
+    const conn = requireNoSqlConn(input?.conn, "mongodb");
+    return withNoSql(context, conn, async (connection) => {
+      const result = await connection.client.db("admin").admin().listDatabases({ nameOnly: true });
+      return { databases: result.databases.map((database) => database.name).sort() };
+    });
+  });
+  orca.panels.handle("mongo.collections", async (input) => {
+    const conn = requireNoSqlConn(input?.conn, "mongodb");
+    const database = requiredText4(input.database, "Database");
+    return withNoSql(context, conn, async (connection) => {
+      const db = connection.db(database);
+      const entries = await db.listCollections({}, { nameOnly: false }).toArray();
+      const collections = await Promise.all(entries.map(async (entry) => {
+        const kind = entry.type === "view" ? "view" : "collection";
+        const count = kind === "view" ? null : await db.collection(entry.name).estimatedDocumentCount().catch(() => null);
+        return { name: entry.name, kind, count };
+      }));
+      return { collections: collections.sort((a, b) => a.name.localeCompare(b.name)) };
+    });
+  });
+  orca.panels.handle("mongo.indexes", async (input) => {
+    const conn = requireNoSqlConn(input?.conn, "mongodb");
+    const database = requiredText4(input.database, "Database");
+    const collection = requiredText4(input.collection, "Collection");
+    return withNoSql(context, conn, async (connection) => {
+      const values = await mongoCollection(connection, database, collection).listIndexes().toArray();
+      return { indexes: values.map((index) => JSON.parse(JSON.stringify(index))) };
+    });
+  });
+  orca.panels.handle("mongo.collection.page", async (input) => {
+    const conn = requireNoSqlConn(input?.conn, "mongodb");
+    const database = requiredText4(input.database, "Database");
+    const collection = requiredText4(input.collection, "Collection");
+    const [filter, sort, projection] = await Promise.all([
+      objectInput(input.filter, "Filter"),
+      objectInput(input.sort, "Sort"),
+      objectInput(input.projection, "Projection")
+    ]);
+    const requestedColumns = requestedMongoColumns(input.columns);
+    const offset = pageOffset(input.offset);
+    const count = pageCount(input.limit);
+    return withNoSql(context, conn, async (connection) => {
+      const source = mongoCollection(connection, database, collection);
+      const [total, documents] = await Promise.all([
+        source.countDocuments(filter, { maxTimeMS: 3e4 }),
+        source.find(filter, Object.keys(projection).length ? { projection } : {}).sort(sort).skip(offset).limit(count).toArray()
+      ]);
+      const values = documents;
+      const columns = requestedColumns ?? mongoColumns(values);
+      return {
+        columns,
+        rows: mongoRows(columns, values),
+        count: total
+      };
+    });
+  });
+  orca.panels.handle("mongo.collection.document", async (input) => {
+    const conn = requireNoSqlConn(input?.conn, "mongodb");
+    const database = requiredText4(input.database, "Database");
+    const collection = requiredText4(input.collection, "Collection");
+    const [filter, sort, projection] = await Promise.all([
+      objectInput(input.filter, "Filter"),
+      objectInput(input.sort, "Sort"),
+      objectInput(input.projection, "Projection")
+    ]);
+    const offset = pageOffset(input.offset);
+    return withNoSql(context, conn, async (connection) => {
+      const value = await mongoCollection(connection, database, collection).find(filter, Object.keys(projection).length ? { projection } : {}).sort(sort).skip(offset).limit(1).next();
+      if (!value) return { document: null };
+      const text = bsonText(value);
+      return { document: text.length > 1e5 ? `${text.slice(0, 1e5)}\u2026` : text };
+    });
+  });
+  orca.panels.handle("mongo.console", async (input) => {
+    const conn = requireNoSqlConn(input?.conn, "mongodb");
+    const statement = requiredText4(input.statement, "Statement");
+    const database = typeof input.database === "string" && input.database ? input.database : conn.database;
+    const parsed = await parseMongoStatement(statement);
+    if (conn.readOnly && !mongoCommandIsReadOnly(parsed)) throw appError("read_only", "This MongoDB command is blocked on a read-only connection");
+    if (mongoStatementRequiresConfirmation(parsed) && !input.confirmed) throw appError("confirm_required", "This MongoDB statement can change or remove data");
+    return withNoSql(context, conn, (connection) => executeMongoStatement(connection, database ?? connection.db().databaseName, statement, Boolean(conn.readOnly), Boolean(input.confirmed)));
+  });
+  orca.panels.handle("mongo.export.start", async (input) => {
+    const conn = requireNoSqlConn(input?.conn, "mongodb");
+    const database = requiredText4(input.database, "Database");
+    const collection = requiredText4(input.collection, "Collection");
+    if (input.format !== "json" && input.format !== "csv") throw appError("invalid", "MongoDB export supports JSON and CSV");
+    const [filter, sort, projection] = await Promise.all([
+      objectInput(input.filter, "Filter"),
+      objectInput(input.sort, "Sort"),
+      objectInput(input.projection, "Projection")
+    ]);
+    const built = await withNoSql(context, conn, async (connection) => {
+      if (input.format === "csv") {
+        const mongo = connection;
+        const columns = await mongoCsvColumns(mongo, database, collection, filter, sort, projection);
+        return buildExportAsync(columns, mongoCsvExportRows(mongo, database, collection, filter, sort, projection, columns), { format: "csv", quoteIdent: (name) => name, maxRows: LIMITS.exportMaxRows, maxBytes: LIMITS.exportMaxBytes });
+      }
+      const chunks = [];
+      let count = 0;
+      let bytes = 2;
+      let truncated = false;
+      for await (const [document] of mongoExportRows(connection, database, collection, filter, sort, projection, "json")) {
+        if (count >= LIMITS.exportMaxRows) {
+          truncated = true;
+          break;
+        }
+        const value = String(document);
+        const addition = Buffer.byteLength(value) + (count ? 2 : 0);
+        if (bytes + addition > LIMITS.exportMaxBytes) {
+          truncated = true;
+          break;
+        }
+        chunks.push(value);
+        bytes += addition;
+        count += 1;
+      }
+      return { text: `[
+${chunks.map((value) => "  " + value).join(",\n")}
+]
+`, rows: count, truncated };
+    });
+    const stored = context.exports.put(built.text, { rows: built.rows, truncated: built.truncated });
+    return { ...stored, rows: built.rows, truncated: built.truncated };
+  });
+}
+
 // src/worker/handlers/query.ts
 function registerQueryHandlers(context) {
   const { orca, jobs } = context;
@@ -941,9 +1805,16 @@ function parseOrcadb(text) {
       if (typeof connection[key] !== "string") return fail(`${path2}.${key} must be a string`);
     }
     if (connection.driver !== "postgres" && connection.driver !== "mysql" && connection.driver !== "oracle") {
-      return fail(`${path2}.driver must be postgres, mysql or oracle`);
+      if (connection.driver !== "redis" && connection.driver !== "mongodb") return fail(`${path2}.driver must be postgres, mysql, oracle, redis or mongodb`);
     }
     if (!Number.isInteger(connection.port)) return fail(`${path2}.port must be an integer`);
+    if (connection.driver === "mongodb" && isObject(connection.mongodb) && typeof connection.mongodb.connectionString === "string") {
+      try {
+        connection.mongodb.connectionString = sanitizeMongoUri(connection.mongodb.connectionString).connectionString;
+      } catch (error) {
+        return fail(`${path2}.mongodb.connectionString is invalid: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
   }
   return { ok: true, doc: value };
 }
@@ -1067,8 +1938,8 @@ function validateNoteOpenedInput(input) {
 }
 function isWorkspaceFileRecord(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const record = value;
-  return typeof record.path === "string" && isAbsolute(record.path) && typeof record.name === "string" && record.name.length > 0 && typeof record.at === "number" && Number.isFinite(record.at);
+  const record2 = value;
+  return typeof record2.path === "string" && isAbsolute(record2.path) && typeof record2.name === "string" && record2.name.length > 0 && typeof record2.at === "number" && Number.isFinite(record2.at);
 }
 function isLastWorkspace(value) {
   return isWorkspaceFileRecord(value) && typeof value.workspaceId === "string" && value.workspaceId.length > 0;
@@ -1139,8 +2010,8 @@ async function readPanelDocument(path2) {
     }
   }
 }
-function toWorkspaceFileRecord(record) {
-  return { path: record.path, name: record.name, at: record.at };
+function toWorkspaceFileRecord(record2) {
+  return { path: record2.path, name: record2.name, at: record2.at };
 }
 function limitWorkspaceRecords(records) {
   const newest = Object.entries(records).sort(([, left], [, right]) => right.at - left.at).slice(0, MAX_WORKSPACE_RECORDS);
@@ -1172,9 +2043,9 @@ async function readWorkspaceHistory(context) {
   ]);
   let last = isLastWorkspace(storedLast) ? storedLast : void 0;
   const storedEntries = storedByWorkspace && typeof storedByWorkspace === "object" && !Array.isArray(storedByWorkspace) ? Object.entries(storedByWorkspace) : [];
-  const validEntries = storedEntries.filter(([workspaceId, record]) => workspaceId.length > 0 && isWorkspaceFileRecord(record));
-  const existingEntries = await Promise.all(validEntries.map(async ([workspaceId, record]) => {
-    const entry = record;
+  const validEntries = storedEntries.filter(([workspaceId, record2]) => workspaceId.length > 0 && isWorkspaceFileRecord(record2));
+  const existingEntries = await Promise.all(validEntries.map(async ([workspaceId, record2]) => {
+    const entry = record2;
     return await fileExists(entry.path) ? [workspaceId, toWorkspaceFileRecord(entry)] : null;
   }));
   let byWorkspace = Object.fromEntries(existingEntries.filter((entry) => entry !== null));
@@ -1317,11 +2188,11 @@ async function openLastWorkspace(context, signal) {
 async function updateOpenLastTooltip(context, focusedWorkspaceId, history, state, signal, knownWorkspaces, knownSourceName) {
   const { orca } = context;
   const ownRecord = focusedWorkspaceId ? history.byWorkspace[focusedWorkspaceId] : void 0;
-  const record = ownRecord ?? history.last;
+  const record2 = ownRecord ?? history.last;
   let tooltip = DEFAULT_TOOLTIP;
   if (ownRecord) {
     tooltip = `Open ${ownRecord.name}`;
-  } else if (record) {
+  } else if (record2) {
     const isOtherWorkspace = !focusedWorkspaceId || history.last?.workspaceId !== focusedWorkspaceId;
     if (isOtherWorkspace) {
       let sourceName = knownSourceName ?? history.last?.workspaceId ?? "";
@@ -1337,9 +2208,9 @@ async function updateOpenLastTooltip(context, focusedWorkspaceId, history, state
           orca.log(`Could not resolve the last workspace display name: ${String(error)}`);
         }
       }
-      tooltip = `Open ${record.name} (from ${sourceName})`;
+      tooltip = `Open ${record2.name} (from ${sourceName})`;
     } else {
-      tooltip = `Open ${record.name}`;
+      tooltip = `Open ${record2.name}`;
     }
   }
   if (tooltip === state.current) return;
@@ -1438,6 +2309,7 @@ function registerWorkspaceHandlers(context) {
 function registerHandlers(context) {
   registerConnHandlers(context);
   registerMetaHandlers(context);
+  registerNoSqlHandlers(context);
   registerConsoleHandlers(context);
   registerQueryHandlers(context);
   registerResultHandlers(context);
@@ -1870,7 +2742,11 @@ var JobRunner = class {
     if (!Number.isInteger(input.maxRows) || input.maxRows < 1 || input.maxRows > LIMITS.fetchAllRows) {
       throw appError("invalid", "maxRows must be a positive integer no greater than 100000");
     }
-    const statements = splitStatements(input.sql, input.conn.driver);
+    if (input.conn.driver !== "postgres" && input.conn.driver !== "mysql" && input.conn.driver !== "oracle") {
+      throw appError("invalid", "SQL consoles require a PostgreSQL, MySQL, or Oracle connection");
+    }
+    const dialect = input.conn.driver;
+    const statements = splitStatements(input.sql, dialect);
     if (statements.length > MAX_STATEMENTS_PER_JOB) {
       throw appError("invalid", "Scripts are limited to 500 statements per query");
     }
@@ -1878,15 +2754,15 @@ var JobRunner = class {
     if (active) throw appError("conflict", `Console ${input.consoleId} already has a running query`);
     if (input.conn.readOnly) {
       for (const statement of statements) {
-        const kind = classify(statement.text, input.conn.driver);
-        if (!["read", "session", "transaction"].includes(kind) || unlocksWrites(statement.text, input.conn.driver)) {
+        const kind = classify(statement.text, dialect);
+        if (!["read", "session", "transaction"].includes(kind) || unlocksWrites(statement.text, dialect)) {
           throw appError("read_only", `${kind} statement blocked: ${statement.text.slice(0, 200)}`);
         }
       }
     }
     if (!input.confirmed) {
       const reasons = statements.flatMap((statement, index) => {
-        const reason = isDangerous(statement.text, input.conn.driver);
+        const reason = isDangerous(statement.text, dialect);
         return reason ? [`${index + 1}: ${reason}`] : [];
       });
       if (reasons.length) throw appError("confirm_required", reasons.join("; "));
@@ -2197,40 +3073,6 @@ var ResultStore = class {
 // src/worker/sessions.ts
 import { readFile as readFile4 } from "node:fs/promises";
 
-// src/worker/drivers/index.ts
-var cache = /* @__PURE__ */ new Map();
-var testDrivers = /* @__PURE__ */ new Map();
-async function loadDriver(id) {
-  const testDriver = testDrivers.get(id);
-  if (testDriver) return testDriver;
-  const cached = cache.get(id);
-  if (cached) return cached;
-  const load = async () => {
-    let module;
-    switch (id) {
-      case "postgres":
-        module = await import("./chunks/pg-JWCXSTCL.mjs");
-        break;
-      case "mysql":
-        module = await import("./chunks/mysql-YEUQU5OK.mjs");
-        break;
-      case "oracle":
-        module = await import("./chunks/oracle-35IIKWLU.mjs");
-        break;
-    }
-    if (module.default.id !== id) throw new Error(`Driver module ${id} exported ${module.default.id}`);
-    return module.default;
-  };
-  const pending = load();
-  cache.set(id, pending);
-  try {
-    return await pending;
-  } catch (error) {
-    cache.delete(id);
-    throw error;
-  }
-}
-
 // src/worker/tunnel.ts
 import { createHash as createHash2 } from "node:crypto";
 import { readFile as readFile3 } from "node:fs/promises";
@@ -2469,7 +3311,8 @@ var SessionManager = class {
     await this.changedConfig(conn.id, stable({ shared: conn, local }));
   }
   async makeTarget(conn, purpose, holdTunnel) {
-    if (!conn || typeof conn.id !== "string" || !conn.id || typeof conn.host !== "string" || !Number.isInteger(conn.port)) {
+    const uriOnlyMongo = conn?.driver === "mongodb" && Boolean(conn.mongodb?.connectionString?.trim());
+    if (!conn || typeof conn.id !== "string" || !conn.id || typeof conn.host !== "string" || !Number.isInteger(conn.port) || !conn.host && !uriOnlyMongo) {
       throw appError("invalid", "Connection settings are incomplete");
     }
     const local = await this.credentials.getLocal(conn.id);
@@ -2517,7 +3360,7 @@ var SessionManager = class {
         ...conn.oracle?.sid !== void 0 ? { oracleSid: conn.oracle.sid } : {},
         ...local.user !== void 0 ? { user: local.user } : {},
         ...password !== null ? { password } : {},
-        tls: { mode: conn.tls?.mode ?? "disable", ...ca !== void 0 ? { ca } : {}, ...local.tls?.walletDir ? { walletDir: local.tls.walletDir } : {} },
+        tls: { mode: conn.tls?.mode ?? "disable", ...ca !== void 0 ? { ca } : {}, ...caFile ? { caFile } : {}, ...local.tls?.walletDir ? { walletDir: local.tls.walletDir } : {} },
         readOnly: Boolean(conn.readOnly),
         connectTimeoutMs: 1e4,
         ...purpose === "meta" ? { statementTimeoutMs: 3e4 } : {},
@@ -2576,6 +3419,7 @@ var SessionManager = class {
     await entry.closing;
   }
   async openSession(conn, purpose) {
+    if (conn.driver === "redis" || conn.driver === "mongodb") throw appError("invalid", "Use the NoSQL request path for this connection");
     this.state(conn.id, "connecting");
     let releaseTunnel = async () => {
     };
@@ -2622,6 +3466,22 @@ var SessionManager = class {
   async resolveTarget(conn, purpose) {
     const resolved = await this.makeTarget(conn, purpose, false);
     return resolved.target;
+  }
+  /** Resolves local credentials and holds the existing tunnel while a NoSQL request is active. */
+  async withTarget(conn, purpose, run) {
+    this.state(conn.id, "connecting");
+    let resolved;
+    try {
+      resolved = await this.makeTarget(conn, purpose, true);
+      const result = await run(resolved.target, { hasPassword: resolved.hasPassword, hasUser: resolved.hasUser });
+      this.state(conn.id, "idle");
+      return result;
+    } catch (error) {
+      this.state(conn.id, "error", error instanceof Error ? error.message : String(error));
+      throw error;
+    } finally {
+      if (resolved) await resolved.releaseTunnel();
+    }
   }
   async closeSlot(connId, pool, slot) {
     if (slot.timer !== void 0) this.clock.clearTimeout(slot.timer);
@@ -2714,40 +3574,40 @@ var SessionManager = class {
     if (previous) await this.closeConsole(consoleId);
     const reopened = this.reopenedConsoles.delete(consoleId) || wasOpen;
     const opened = await this.openSession(conn, "console");
-    const record = { connId: conn.id, ...opened, busy: true };
-    this.consoles.set(consoleId, record);
+    const record2 = { connId: conn.id, ...opened, busy: true };
+    this.consoles.set(consoleId, record2);
     return { ...opened, reopened };
   }
   markConsoleIdle(consoleId) {
-    const record = this.consoles.get(consoleId);
-    if (!record || record.session.closed) return;
-    record.busy = false;
-    if (record.timer !== void 0) this.clock.clearTimeout(record.timer);
-    record.timer = this.clock.setTimeout(() => {
-      if (record.busy || this.consoles.get(consoleId) !== record) return;
+    const record2 = this.consoles.get(consoleId);
+    if (!record2 || record2.session.closed) return;
+    record2.busy = false;
+    if (record2.timer !== void 0) this.clock.clearTimeout(record2.timer);
+    record2.timer = this.clock.setTimeout(() => {
+      if (record2.busy || this.consoles.get(consoleId) !== record2) return;
       this.consoles.delete(consoleId);
       this.reopenedConsoles.add(consoleId);
-      void record.session.close().catch(() => {
-      }).then(() => this.state(record.connId, "idle"));
+      void record2.session.close().catch(() => {
+      }).then(() => this.state(record2.connId, "idle"));
     }, 30 * 60 * 1e3);
   }
   markConsoleBusy(consoleId) {
-    const record = this.consoles.get(consoleId);
-    if (!record) return;
-    if (record.timer !== void 0) this.clock.clearTimeout(record.timer);
-    record.timer = void 0;
-    record.busy = true;
+    const record2 = this.consoles.get(consoleId);
+    if (!record2) return;
+    if (record2.timer !== void 0) this.clock.clearTimeout(record2.timer);
+    record2.timer = void 0;
+    record2.busy = true;
   }
   async closeConsole(consoleId) {
-    const record = this.consoles.get(consoleId);
+    const record2 = this.consoles.get(consoleId);
     this.consoles.delete(consoleId);
     this.reopenedConsoles.delete(consoleId);
-    if (!record) return;
-    if (record.timer !== void 0) this.clock.clearTimeout(record.timer);
+    if (!record2) return;
+    if (record2.timer !== void 0) this.clock.clearTimeout(record2.timer);
     try {
-      await record.session.close();
+      await record2.session.close();
     } finally {
-      this.state(record.connId, "idle");
+      this.state(record2.connId, "idle");
     }
   }
   async openTransient(conn, purpose = "test") {
@@ -2763,7 +3623,7 @@ var SessionManager = class {
         if (slot.session) await slot.session.close();
       }));
     }
-    const consoles = [...this.consoles.entries()].filter(([, record]) => record.connId === connId);
+    const consoles = [...this.consoles.entries()].filter(([, record2]) => record2.connId === connId);
     for (const [id] of consoles) {
       try {
         await this.closeConsole(id);
@@ -2787,7 +3647,7 @@ var SessionManager = class {
     await this.closeConnection(connId);
   }
   async closeAll() {
-    const ids = /* @__PURE__ */ new Set([...this.hashes.keys(), ...this.metaPools.keys(), ...[...this.consoles.values()].map((record) => record.connId), ...this.tunnels.keys()]);
+    const ids = /* @__PURE__ */ new Set([...this.hashes.keys(), ...this.metaPools.keys(), ...[...this.consoles.values()].map((record2) => record2.connId), ...this.tunnels.keys()]);
     await Promise.all([...ids].map((id) => this.closeConnection(id)));
   }
 };

@@ -1040,6 +1040,32 @@ function M() {
   if (1 === g4.push(this)) (n.requestAnimationFrame || A3)(F2);
 }
 
+// src/shared/nosql/mongodb-uri.ts
+function sanitizeMongoUri(input) {
+  const value2 = input.trim();
+  if (!/^mongodb(?:\+srv)?:\/\//i.test(value2)) throw new Error("Connection string must start with mongodb:// or mongodb+srv://");
+  const schemeEnd = value2.indexOf("://") + 3;
+  const tail = value2.slice(schemeEnd);
+  const authorityEnd = tail.search(/[/?#]/);
+  const end = authorityEnd < 0 ? tail.length : authorityEnd;
+  const authority = tail.slice(0, end);
+  const at = authority.lastIndexOf("@");
+  if (at < 0) return { connectionString: value2 };
+  const userInfo = authority.slice(0, at);
+  const colon = userInfo.indexOf(":");
+  const decode = (part) => {
+    try {
+      return decodeURIComponent(part);
+    } catch {
+      return part;
+    }
+  };
+  const username = decode(colon < 0 ? userInfo : userInfo.slice(0, colon));
+  const password = colon < 0 ? void 0 : decode(userInfo.slice(colon + 1));
+  const sanitized = value2.slice(0, schemeEnd) + authority.slice(at + 1) + tail.slice(end);
+  return { connectionString: sanitized, ...username ? { username } : {}, ...password ? { password } : {} };
+}
+
 // src/shared/orcadb.ts
 var connectionKeys = [
   "id",
@@ -1054,7 +1080,9 @@ var connectionKeys = [
   "readOnly",
   "tls",
   "ssh",
-  "schemas"
+  "schemas",
+  "redis",
+  "mongodb"
 ];
 var docKeys = ["format", "connections"];
 var credentialKeys = /* @__PURE__ */ new Set(["password", "passwd", "pwd", "passphrase", "secret", "token", "privatekey"]);
@@ -1083,9 +1111,16 @@ function parseOrcadb(text) {
       if (typeof connection[key] !== "string") return fail(`${path}.${key} must be a string`);
     }
     if (connection.driver !== "postgres" && connection.driver !== "mysql" && connection.driver !== "oracle") {
-      return fail(`${path}.driver must be postgres, mysql or oracle`);
+      if (connection.driver !== "redis" && connection.driver !== "mongodb") return fail(`${path}.driver must be postgres, mysql, oracle, redis or mongodb`);
     }
     if (!Number.isInteger(connection.port)) return fail(`${path}.port must be an integer`);
+    if (connection.driver === "mongodb" && isObject(connection.mongodb) && typeof connection.mongodb.connectionString === "string") {
+      try {
+        connection.mongodb.connectionString = sanitizeMongoUri(connection.mongodb.connectionString).connectionString;
+      } catch (error) {
+        return fail(`${path}.mongodb.connectionString is invalid: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
   }
   return { ok: true, doc: value2 };
 }
@@ -1101,10 +1136,13 @@ function withoutCredentialKeys(value2) {
 function serializeOrcadb(doc4) {
   const connections = doc4.connections.map((connection) => {
     const ordered = orderKeys(withoutCredentialKeys(connection), connectionKeys);
-    for (const [key, keys] of [["oracle", ["sid"]], ["tls", ["mode"]], ["ssh", ["host", "port"]]]) {
+    for (const [key, keys] of [["oracle", ["sid"]], ["tls", ["mode"]], ["ssh", ["host", "port"]], ["redis", ["databaseIndex"]], ["mongodb", ["connectionString", "authSource"]]]) {
       const nested = ordered[key];
       if (isObject(nested)) {
-        const safe = key === "tls" || key === "ssh" ? withoutCredentialKeys(nested) : nested;
+        let safe = key === "tls" || key === "ssh" || key === "mongodb" ? withoutCredentialKeys(nested) : nested;
+        if (key === "mongodb" && typeof safe.connectionString === "string") {
+          safe = { ...safe, connectionString: sanitizeMongoUri(safe.connectionString).connectionString };
+        }
         ordered[key] = orderKeys(safe, keys);
       }
     }
@@ -1295,7 +1333,10 @@ function restoredTabs(value2, connectionIds) {
     if (tab.kind === "connection") return tab.connId === null || typeof tab.connId === "string" && connectionIds.has(tab.connId);
     if (typeof tab.connId !== "string" || !connectionIds.has(tab.connId)) return false;
     if (tab.kind === "console") return typeof tab.consoleId === "string" && /^k-[a-f0-9]{8}$/.test(tab.consoleId);
+    if (tab.kind === "nosql-console") return typeof tab.consoleId === "string" && /^n-[a-f0-9]{8}$/.test(tab.consoleId);
     if (tab.kind === "table") return typeof tab.schema === "string" && typeof tab.table === "string";
+    if (tab.kind === "redis-key") return Number.isInteger(tab.databaseIndex) && Number(tab.databaseIndex) >= 0 && Number(tab.databaseIndex) <= 15 && typeof tab.key === "string";
+    if (tab.kind === "mongo-collection") return typeof tab.database === "string" && typeof tab.collection === "string";
     if (tab.kind === "ddl") return typeof tab.schema === "string" && typeof tab.name === "string" && (tab.objectKind === "table" || tab.objectKind === "view" || tab.objectKind === "matview");
     return false;
   });
@@ -1346,9 +1387,17 @@ function newConsole(connId) {
   openTab(tab);
   return tab;
 }
+function newNoSqlConsole(connId) {
+  const bytes = crypto.getRandomValues(new Uint8Array(4));
+  const consoleId = "n-" + Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const conn = doc.value.connections.find((item) => item.id === connId);
+  const tab = { kind: "nosql-console", id: `nosql-console:${connId}:${consoleId}`, connId, consoleId, title: `${conn?.driver === "redis" ? "Redis" : "MongoDB"} console` };
+  openTab(tab);
+  return tab;
+}
 
 // src/shared/model.ts
-var DEFAULT_PORTS = { postgres: 5432, mysql: 3306, oracle: 1521 };
+var DEFAULT_PORTS = { postgres: 5432, mysql: 3306, oracle: 1521, redis: 6379, mongodb: 27017 };
 
 // src/editor/connection/form-model.ts
 function changeDriver(conn, driver) {
@@ -1358,10 +1407,15 @@ function changeDriver(conn, driver) {
 function validateConnection(conn) {
   const errors = {};
   if (!conn.name.trim()) errors.name = "Name is required";
-  if (!conn.host.trim() && !conn.connectString?.trim()) errors.host = "Host is required";
+  if (!conn.host.trim() && !conn.connectString?.trim() && !conn.mongodb?.connectionString?.trim()) errors.host = "Host is required";
   if (!Number.isInteger(conn.port) || conn.port < 1 || conn.port > 65535) errors.port = "Port must be an integer from 1 to 65535";
   if (conn.driver === "postgres" && !conn.database?.trim()) errors.database = "Database is required";
   if (conn.driver === "oracle" && !conn.database?.trim() && !conn.connectString?.trim()) errors.database = "Service name is required";
+  if (conn.driver === "redis" && (!Number.isInteger(conn.redis?.databaseIndex ?? 0) || (conn.redis?.databaseIndex ?? 0) < 0 || (conn.redis?.databaseIndex ?? 0) > 15)) errors.database = "Database index must be from 0 to 15";
+  if (conn.driver === "mongodb" && conn.mongodb?.connectionString?.trim()) {
+    if (!/^mongodb(?:\+srv)?:\/\//i.test(conn.mongodb.connectionString)) errors.connectionString = "Use mongodb:// or mongodb+srv://";
+    if (conn.ssh) errors.connectionString = "Use host and port to connect through an SSH tunnel";
+  }
   if (conn.ssh && !conn.ssh.host.trim()) errors.sshHost = "SSH host is required";
   if (conn.ssh && (!Number.isInteger(conn.ssh.port) || conn.ssh.port < 1 || conn.ssh.port > 65535)) errors.sshPort = "SSH port must be an integer from 1 to 65535";
   return errors;
@@ -1401,7 +1455,9 @@ function SchemaFilter(props) {
 var drivers = [
   { id: "postgres", label: "PostgreSQL" },
   { id: "mysql", label: "MySQL" },
-  { id: "oracle", label: "Oracle" }
+  { id: "oracle", label: "Oracle" },
+  { id: "redis", label: "Redis" },
+  { id: "mongodb", label: "MongoDB" }
 ];
 var colors = ["red", "orange", "yellow", "green", "blue", "purple"];
 function ConnectionForm(props) {
@@ -1418,6 +1474,7 @@ function ConnectionForm(props) {
   const [clearPassword, setClearPassword] = d2(false);
   const [protection, setProtection] = d2("os-keyring");
   const [schemas, setSchemas] = d2([]);
+  const [mongoUriDraft, setMongoUriDraft] = d2(conn.mongodb?.connectionString ?? "");
   const [testResult, setTestResult] = d2(null);
   const [busy, setBusy] = d2(false);
   const errors = validateConnection(conn);
@@ -1470,11 +1527,14 @@ function ConnectionForm(props) {
     setBusy(true);
     setTestResult(null);
     try {
+      await services2.request("conn.saveLocal", { connId: conn.id, local, secrets: {} });
       if (password) await services2.request("conn.setSessionPassword", { connId: conn.id, password, save: protection === "os-keyring" });
-      const result = await services2.withPassword(conn, () => services2.request("conn.test", { conn }));
+      const result = await services2.withPassword(conn, () => conn.driver === "redis" ? services2.request("redis.test", { conn }) : conn.driver === "mongodb" ? services2.request("mongo.test", { conn }) : services2.request("conn.test", { conn }));
       setTestResult(`${result.serverVersion} \xB7 ${result.latencyMs} ms`);
-      const schemaResult = await services2.withPassword(conn, () => services2.request("meta.schemas", { conn }));
-      setSchemas(schemaResult.schemas);
+      if (conn.driver === "postgres" || conn.driver === "mysql" || conn.driver === "oracle") {
+        const schemaResult = await services2.withPassword(conn, () => services2.request("meta.schemas", { conn }));
+        setSchemas(schemaResult.schemas);
+      } else setSchemas([]);
       services2.notify("Connection test succeeded");
     } catch (error) {
       setTestResult(error instanceof Error ? error.message : String(error));
@@ -1519,9 +1579,14 @@ function ConnectionForm(props) {
             /* @__PURE__ */ a4("input", { type: "number", min: "1", max: "65535", value: conn.port, disabled, onInput: (event) => updateShared({ port: Number(value(event)) }) }),
             errors.port && /* @__PURE__ */ a4("small", { class: "field-error", children: errors.port })
           ] }),
-          /* @__PURE__ */ a4("label", { children: [
+          conn.driver !== "redis" && /* @__PURE__ */ a4("label", { children: [
             conn.driver === "oracle" ? "Service name" : "Database",
             /* @__PURE__ */ a4("input", { value: conn.database ?? "", disabled, onInput: (event) => updateShared({ database: value(event) || void 0 }) }),
+            errors.database && /* @__PURE__ */ a4("small", { class: "field-error", children: errors.database })
+          ] }),
+          conn.driver === "redis" && /* @__PURE__ */ a4("label", { children: [
+            "Redis database index",
+            /* @__PURE__ */ a4("input", { type: "number", min: "0", max: "15", value: conn.redis?.databaseIndex ?? 0, disabled, onInput: (event) => updateShared({ redis: { ...conn.redis, databaseIndex: Number(value(event)) } }) }),
             errors.database && /* @__PURE__ */ a4("small", { class: "field-error", children: errors.database })
           ] }),
           conn.driver === "oracle" && /* @__PURE__ */ a4($, { children: [
@@ -1532,6 +1597,31 @@ function ConnectionForm(props) {
             /* @__PURE__ */ a4("label", { class: "check-label", children: [
               /* @__PURE__ */ a4("input", { type: "checkbox", checked: Boolean(conn.oracle?.sid), disabled, onChange: (event) => updateShared({ oracle: { ...conn.oracle, sid: checked(event) } }) }),
               " Treat service as SID"
+            ] })
+          ] }),
+          conn.driver === "mongodb" && /* @__PURE__ */ a4($, { children: [
+            /* @__PURE__ */ a4("label", { class: "form-grid-wide", children: [
+              "Connection string",
+              /* @__PURE__ */ a4("input", { value: mongoUriDraft, disabled, placeholder: "mongodb://host:27017/db or mongodb+srv://cluster.example/db", onInput: (event) => {
+                const raw = value(event);
+                setMongoUriDraft(raw);
+                if (!raw.trim()) {
+                  updateShared({ mongodb: { ...conn.mongodb, connectionString: void 0 } });
+                  return;
+                }
+                try {
+                  const parsed = sanitizeMongoUri(raw);
+                  updateShared({ mongodb: { ...conn.mongodb, connectionString: parsed.connectionString } });
+                  if (parsed.username) updateLocal({ user: parsed.username });
+                  if (parsed.password) setPassword(parsed.password);
+                } catch {
+                }
+              } }),
+              errors.connectionString && /* @__PURE__ */ a4("small", { class: "field-error", children: errors.connectionString })
+            ] }),
+            /* @__PURE__ */ a4("label", { children: [
+              "Authentication source",
+              /* @__PURE__ */ a4("input", { value: conn.mongodb?.authSource ?? "", disabled, placeholder: "admin", onInput: (event) => updateShared({ mongodb: { ...conn.mongodb, authSource: value(event) || void 0 } }) })
             ] })
           ] }),
           /* @__PURE__ */ a4("label", { children: [
@@ -1631,7 +1721,7 @@ function ConnectionForm(props) {
         ] })
       ] })
     ] }),
-    schemas.length > 0 && /* @__PURE__ */ a4(SchemaFilter, { schemas, selected: conn.schemas, disabled, onChange: (schemas2) => updateShared({ schemas: schemas2 }) }),
+    schemas.length > 0 && (conn.driver === "postgres" || conn.driver === "mysql" || conn.driver === "oracle") && /* @__PURE__ */ a4(SchemaFilter, { schemas, selected: conn.schemas, disabled, onChange: (schemas2) => updateShared({ schemas: schemas2 }) }),
     /* @__PURE__ */ a4("p", { class: "muted small", children: "Shared settings are stored in this .orcadb file. Personal settings are stored locally." })
   ] });
 }
@@ -1809,12 +1899,18 @@ function buildPaletteIndex(tabs2, connections, roots, treeState, historyByConnec
           objectKind: node.objectKind
         });
       }
+      if (node.kind === "redis-key" && node.connId && node.key && node.databaseIndex !== void 0) {
+        items.push({ id: `key:${node.id}`, kind: "table", label: node.key, detail: `${connections.find((conn) => conn.id === node.connId)?.name ?? ""} \xB7 Redis DB ${node.databaseIndex}`, connId: node.connId, key: node.key, databaseIndex: node.databaseIndex });
+      }
+      if (node.kind === "mongo-collection" && node.connId && node.database && node.mongoCollection) {
+        items.push({ id: `collection:${node.id}`, kind: "table", label: node.mongoCollection, detail: `${connections.find((conn) => conn.id === node.connId)?.name ?? ""} \xB7 ${node.database}`, connId: node.connId, database: node.database, collection: node.mongoCollection });
+      }
       visit(treeState[node.id]?.children ?? node.children ?? []);
     }
   };
   visit(roots);
   const commands = [
-    ["new-console", "New console", "Create a SQL console"],
+    ["new-console", "New console", "Create a database console"],
     ["add-connection", "Add connection", "Create a database connection"],
     ["refresh", "Refresh", "Reload the database explorer"],
     ["toggle-inspector", "Toggle inspector", "Show or hide the inspector"],
@@ -1878,7 +1974,7 @@ function toggleInspector(state, tabId) {
   if (!tabId) return { ...state };
   return { ...state, [tabId]: !isInspectorOpen(state, tabId) };
 }
-var driverLabels = { postgres: "PostgreSQL", mysql: "MySQL", oracle: "Oracle" };
+var driverLabels = { postgres: "PostgreSQL", mysql: "MySQL", oracle: "Oracle", redis: "Redis", mongodb: "MongoDB" };
 function statusBarContent(input) {
   const connection = input.connectionName ? [input.connectionName, input.driver ? driverLabels[input.driver] : null, input.serverVersion].filter(Boolean).join(" \xB7 ") : null;
   const resultParts = [];
@@ -1902,6 +1998,7 @@ var gridInspectorSelection = y3(null);
 var activeCursor = y3(null);
 var activeResultStatus = y3({ tabId: "", rowCount: null, elapsedMs: null });
 var historyInsertRequest = y3(null);
+var noSqlHistoryInsertRequest = y3(null);
 var queryHistoryByConnection = y3({});
 var inspectorOpenByTab = y3({});
 function setGridInspectorSelection(value2) {
@@ -1922,6 +2019,16 @@ function selectConsoleForConnection(connId) {
   return consoleTab;
 }
 function openHistoryQuery(connId, sql2) {
+  const conn = doc.value.connections.find((item) => item.id === connId);
+  if (conn?.driver === "redis" || conn?.driver === "mongodb") {
+    const existing = tabs.value.find((tab2) => tab2.kind === "nosql-console" && tab2.connId === connId);
+    const tab = existing ?? newNoSqlConsole(connId);
+    activeTabId.value = tab.id;
+    noSqlHistoryInsertRequest.value = { consoleId: tab.consoleId, statement: sql2, nonce: Date.now() };
+    activeActivity.value = "database";
+    sidebarExpanded.value = true;
+    return;
+  }
   const consoleTab = selectConsoleForConnection(connId);
   historyInsertRequest.value = { consoleId: consoleTab.consoleId, sql: sql2, nonce: Date.now() };
   activeActivity.value = "database";
@@ -1960,6 +2067,34 @@ function reduceTree(state, action) {
   return { ...state, [action.id]: { ...current, status: "idle", error: void 0 } };
 }
 
+// src/shared/nosql/redis.ts
+function groupRedisKeys(keys) {
+  const roots = /* @__PURE__ */ new Map();
+  for (const item of keys) {
+    const segments = item.key.split(":");
+    let currentMap = roots;
+    let path = "";
+    for (const segment of segments.slice(0, -1)) {
+      path = path ? `${path}:${segment}` : segment;
+      let folder = currentMap.get(segment);
+      if (!folder || folder.kind !== "folder") {
+        folder = { kind: "folder", name: segment, path, children: /* @__PURE__ */ new Map() };
+        currentMap.set(segment, folder);
+      }
+      currentMap = folder.children;
+    }
+    const name2 = segments.at(-1) ?? item.key;
+    currentMap.set(name2, { kind: "key", name: name2, key: item.key, type: item.type, ttl: item.ttl });
+  }
+  const convert = (node) => node.kind === "key" ? node : {
+    kind: "folder",
+    name: node.name,
+    path: node.path,
+    children: [...node.children.values()].map(convert).sort((a5, b4) => a5.name.localeCompare(b4.name))
+  };
+  return [...roots.values()].map(convert).sort((a5, b4) => a5.name.localeCompare(b4.name));
+}
+
 // src/editor/explorer/Explorer.tsx
 function objectNode(connId, schema, kind, name2) {
   return { id: `object:${connId}:${schema}:${kind}:${name2}`, label: name2, kind: "object", connId, schema, name: name2, objectKind: kind };
@@ -1974,13 +2109,49 @@ function filterNodes(nodes, state, filter) {
   });
 }
 function nodeCanExpand(node) {
-  return node.kind !== "detail";
+  return !["detail", "redis-key", "mongo-index"].includes(node.kind) && !(node.kind === "mongo-collection" && node.collectionKind === "view");
+}
+function redisNodes(connId, databaseNodeId, databaseIndex, pattern, keys, cursor) {
+  const convert = (node) => {
+    if (node.kind === "key") return {
+      id: `redis-key:${connId}:${databaseIndex}:${node.key}`,
+      label: node.name,
+      kind: "redis-key",
+      connId,
+      databaseIndex,
+      key: node.key,
+      keyType: node.type,
+      ttl: node.ttl
+    };
+    return { id: `redis-folder:${connId}:${databaseIndex}:${node.path}`, label: node.name, kind: "redis-folder", connId, databaseIndex, children: node.children.map(convert) };
+  };
+  const children = groupRedisKeys(keys).map(convert);
+  if (cursor) children.push({
+    id: `redis-more:${connId}:${databaseIndex}:${cursor}`,
+    label: "Load more\u2026",
+    kind: "load-more",
+    connId,
+    databaseIndex,
+    cursor,
+    keyPattern: pattern,
+    parentDatabaseNodeId: databaseNodeId
+  });
+  return children;
+}
+function mergeRedisNodes(previous, incoming) {
+  const merged = new Map(previous.filter((node) => node.kind !== "load-more").map((node) => [node.id, node]));
+  for (const node of incoming) {
+    const existing = merged.get(node.id);
+    merged.set(node.id, existing?.kind === "redis-folder" && node.kind === "redis-folder" ? { ...node, children: mergeRedisNodes(existing.children ?? [], node.children ?? []) } : node);
+  }
+  return [...merged.values()];
 }
 function Explorer({ services: services2, onAddConnection }) {
   const connections = doc.value.connections;
   const roots = w2(() => buildTree(connections.map((conn) => ({ id: conn.id, conn }))), [connections]);
   const [state, setState] = d2({});
   const [filter, setFilter] = d2("");
+  const [redisKeyPattern, setRedisKeyPattern] = d2("*");
   const [menu, setMenu] = d2(null);
   const [width, setWidth] = d2(260);
   const [connStates, setConnStates] = d2({});
@@ -2020,14 +2191,58 @@ function Explorer({ services: services2, onAddConnection }) {
       let children;
       let preloaded = [];
       if (node.kind === "connection") {
-        const result = await services2.withPassword(conn, () => services2.request("meta.schemas", { conn }));
-        children = filterSchemas(conn, result.schemas).map((schema) => ({
-          id: `schema:${conn.id}:${schema.name}`,
-          label: schema.name,
-          kind: "schema",
+        if (conn.driver === "redis") {
+          const result = await services2.withPassword(conn, () => services2.request("redis.databases", { conn }));
+          children = result.databases.map((database) => ({ id: `redis-db:${conn.id}:${database.index}`, label: `DB ${database.index} \xB7 ${database.keys} keys`, kind: "redis-database", connId: conn.id, databaseIndex: database.index }));
+        } else if (conn.driver === "mongodb") {
+          const result = await services2.withPassword(conn, () => services2.request("mongo.databases", { conn }));
+          children = result.databases.map((database) => ({ id: `mongo-db:${conn.id}:${database}`, label: database, kind: "mongo-database", connId: conn.id, database }));
+        } else {
+          const result = await services2.withPassword(conn, () => services2.request("meta.schemas", { conn }));
+          children = filterSchemas(conn, result.schemas).map((schema) => ({
+            id: `schema:${conn.id}:${schema.name}`,
+            label: schema.name,
+            kind: "schema",
+            connId: conn.id,
+            schema: schema.name
+          }));
+        }
+      } else if (node.kind === "redis-database" && node.databaseIndex !== void 0) {
+        const result = await services2.withPassword(conn, () => services2.request("redis.keys", { conn, databaseIndex: node.databaseIndex, pattern: redisKeyPattern, count: 200 }));
+        children = redisNodes(conn.id, node.id, node.databaseIndex, redisKeyPattern, result.keys, result.nextCursor);
+      } else if (node.kind === "load-more" && node.databaseIndex !== void 0 && node.cursor && node.parentDatabaseNodeId) {
+        const result = await services2.withPassword(conn, () => services2.request("redis.keys", { conn, databaseIndex: node.databaseIndex, pattern: node.keyPattern ?? redisKeyPattern, cursor: node.cursor, count: 200 }));
+        const parent = node.parentDatabaseNodeId;
+        const previous = state[parent]?.children ?? [];
+        children = mergeRedisNodes(previous, redisNodes(conn.id, parent, node.databaseIndex, node.keyPattern ?? redisKeyPattern, result.keys, result.nextCursor));
+        act({ type: "loaded", id: parent, children });
+        return;
+      } else if (node.kind === "mongo-database" && node.database) {
+        const result = await services2.withPassword(conn, () => services2.request("mongo.collections", { conn, database: node.database }));
+        children = result.collections.map((item) => ({
+          id: `mongo-collection:${conn.id}:${node.database}:${item.name}`,
+          label: `${item.name}${item.count === null ? " \xB7 view" : ` \xB7 ${item.count} docs`}`,
+          kind: "mongo-collection",
           connId: conn.id,
-          schema: schema.name
+          database: node.database,
+          mongoCollection: item.name,
+          collectionKind: item.kind
         }));
+      } else if (node.kind === "mongo-collection" && node.database && node.mongoCollection) {
+        if (node.collectionKind === "view") children = [];
+        else {
+          const result = await services2.withPassword(conn, () => services2.request("mongo.indexes", { conn, database: node.database, collection: node.mongoCollection }));
+          const group = { id: `${node.id}:indexes`, label: `Indexes (${result.indexes.length})`, kind: "mongo-indexes", connId: conn.id, database: node.database, mongoCollection: node.mongoCollection };
+          children = [group];
+          preloaded = [{ group, children: result.indexes.map((index, i5) => ({
+            id: `${node.id}:index:${String(index.name ?? i5)}`,
+            label: `${String(index.name ?? `index ${i5 + 1}`)} \xB7 ${JSON.stringify(index.key ?? {})}`,
+            kind: "mongo-index",
+            connId: conn.id,
+            database: node.database,
+            mongoCollection: node.mongoCollection
+          })) }];
+        }
       } else if (node.kind === "schema" && node.schema) {
         const result = await services2.withPassword(conn, () => services2.request("meta.objects", { conn, schema: node.schema }));
         const hasMaterializedViews = supportsMaterializedViews(conn.driver);
@@ -2084,6 +2299,14 @@ function Explorer({ services: services2, onAddConnection }) {
     if (current.status !== "loaded" && current.status !== "loading") void load(node);
   }
   function openObject(node) {
+    if (node.kind === "redis-key" && node.connId && node.key && node.databaseIndex !== void 0) {
+      openTab({ kind: "redis-key", id: `redis-key-tab:${node.connId}:${node.databaseIndex}:${node.key}`, connId: node.connId, databaseIndex: node.databaseIndex, key: node.key, title: node.key });
+      return;
+    }
+    if (node.kind === "mongo-collection" && node.connId && node.database && node.mongoCollection) {
+      openTab({ kind: "mongo-collection", id: `mongo-tab:${node.connId}:${node.database}:${node.mongoCollection}`, connId: node.connId, database: node.database, collection: node.mongoCollection, title: node.mongoCollection });
+      return;
+    }
     if (!node.connId || !node.schema || !node.name || !node.objectKind) return;
     if (node.objectKind === "table") {
       openTab({ kind: "table", id: `table:${node.connId}:${node.schema}:${node.name}`, connId: node.connId, schema: node.schema, table: node.name, title: node.name });
@@ -2096,10 +2319,10 @@ function Explorer({ services: services2, onAddConnection }) {
     setMenu(null);
     const conn = node.connId ? connections.find((item) => item.id === node.connId) : void 0;
     if (action === "new-console" && conn) {
-      newConsole(conn.id);
+      conn.driver === "redis" || conn.driver === "mongodb" ? newNoSqlConsole(conn.id) : newConsole(conn.id);
       return;
     }
-    if (action === "open" && node.kind === "object") {
+    if (action === "open" && ["object", "redis-key", "mongo-collection"].includes(node.kind)) {
       openObject(node);
       return;
     }
@@ -2108,7 +2331,7 @@ function Explorer({ services: services2, onAddConnection }) {
       return;
     }
     if (action === "copy") {
-      const copied = services2.copyText(node.name ?? node.label);
+      const copied = services2.copyText(node.key ?? node.mongoCollection ?? node.name ?? node.label);
       services2.notify(copied ? "Name copied" : "Copy failed", copied ? "info" : "error");
       return;
     }
@@ -2154,6 +2377,10 @@ function Explorer({ services: services2, onAddConnection }) {
       /* @__PURE__ */ a4("button", { type: "button", class: "icon-button", "aria-label": "Add connection", title: "Add connection", disabled: readOnlyDoc.value, onClick: onAddConnection, children: "\uFF0B" }),
       /* @__PURE__ */ a4("button", { type: "button", class: "icon-button", "aria-label": "Refresh all", title: "Refresh all", onClick: () => window.dispatchEvent(new Event("dbx:refresh-explorer")), children: "\u27F3" }),
       /* @__PURE__ */ a4("input", { "aria-label": "Filter connections and objects", placeholder: "Filter", value: filter, onInput: (event) => setFilter(event.currentTarget.value) })
+    ] }),
+    connections.some((conn) => conn.driver === "redis") && /* @__PURE__ */ a4("div", { class: "redis-key-filter", children: [
+      /* @__PURE__ */ a4("input", { "aria-label": "Redis key glob pattern", placeholder: "Redis key glob \xB7 *", value: redisKeyPattern, onInput: (event) => setRedisKeyPattern(event.currentTarget.value || "*") }),
+      /* @__PURE__ */ a4("button", { type: "button", onClick: () => setState({}), children: "Apply" })
     ] }),
     connections.length === 0 ? /* @__PURE__ */ a4("div", { class: "explorer-empty", children: [
       /* @__PURE__ */ a4("p", { children: "No connections yet." }),
@@ -2243,7 +2470,7 @@ function TreeBranch(props) {
         tabIndex: props.focusedId === node.id || props.focusedId === null && node.kind === "connection" ? 0 : -1,
         onFocus: () => props.setFocusedId(node.id),
         onDblClick: () => {
-          if (node.kind === "object") props.onOpen(node);
+          if (node.kind === "object" || node.kind === "redis-key" || node.kind === "mongo-collection") props.onOpen(node);
         },
         onKeyDown: (event) => {
           if (event.key === "ContextMenu" || event.shiftKey && event.key === "F10") {
@@ -2255,7 +2482,7 @@ function TreeBranch(props) {
         onContextMenu: (event) => props.onContext(event, node),
         onClick: (event) => {
           if (event.detail > 1) return;
-          if (node.kind === "object") return;
+          if (node.kind === "object" || node.kind === "redis-key" || node.kind === "mongo-index") return;
           if (expandable) props.onToggle(node);
         },
         children: [
@@ -2270,6 +2497,10 @@ function TreeBranch(props) {
             /* @__PURE__ */ a4("span", { class: "tree-column-type", children: node.columnType }),
             node.isPrimaryKey && /* @__PURE__ */ a4("span", { children: "PK" }),
             node.isForeignKey && /* @__PURE__ */ a4("span", { children: "FK" })
+          ] }),
+          node.keyType && /* @__PURE__ */ a4("span", { class: "tree-column-meta", children: [
+            /* @__PURE__ */ a4("span", { class: "tree-column-type", children: node.keyType }),
+            node.ttl !== void 0 && /* @__PURE__ */ a4("span", { children: node.ttl < 0 ? "\u221E" : `${node.ttl}s` })
           ] }),
           node.kind === "connection" && /* @__PURE__ */ a4("span", { class: "driver-label", children: driverName(node.connId) }),
           node.kind === "connection" && props.connState && props.connState !== "idle" && /* @__PURE__ */ a4("span", { class: `connection-status ${props.connState}`, title: props.connState, children: props.connState === "connected" ? "\u25CF" : props.connState === "error" ? "!" : "\u25CC" }),
@@ -2289,8 +2520,10 @@ function filterSchemas(conn, schemas) {
   return schemas.filter((schema) => conn.schemas ? conn.schemas.includes(schema.name) : !schema.isSystem);
 }
 function menuItems(node) {
-  if (node.kind === "connection") return [{ action: "new-console", label: "New console" }, { action: "edit", label: "Edit connection" }, { action: "schema-filter", label: "Schema filter" }, { action: "refresh", label: "Refresh" }, { action: "disconnect", label: "Disconnect" }, { action: "delete", label: "Delete connection" }];
+  if (node.kind === "connection") return [{ action: "new-console", label: "New console" }, { action: "edit", label: "Edit connection" }, ...node.connId && ["redis", "mongodb"].includes(driverName(node.connId)) ? [] : [{ action: "schema-filter", label: "Schema filter" }], { action: "refresh", label: "Refresh" }, { action: "disconnect", label: "Disconnect" }, { action: "delete", label: "Delete connection" }];
   if (node.kind === "object") return [{ action: "open", label: node.objectKind === "table" ? "Open table" : "Open DDL" }, { action: "new-console", label: "New console" }, { action: "ddl", label: "Show DDL" }, { action: "copy", label: "Copy name" }, { action: "refresh", label: "Refresh" }];
+  if (node.kind === "redis-key") return [{ action: "open", label: "Open key" }, { action: "copy", label: "Copy key" }, { action: "refresh", label: "Refresh" }];
+  if (node.kind === "mongo-collection") return [{ action: "open", label: "Open collection" }, { action: "new-console", label: "New console" }, { action: "copy", label: "Copy name" }, { action: "refresh", label: "Refresh" }];
   if (node.kind === "detail") return [{ action: "copy", label: "Copy name" }];
   if (node.kind === "schema") return [{ action: "new-console", label: "New console" }, { action: "copy", label: "Copy name" }, { action: "refresh", label: "Refresh" }];
   return [{ action: "copy", label: "Copy name" }, { action: "refresh", label: "Refresh" }];
@@ -25356,88 +25589,6 @@ function shortSql(sqlText) {
   return singleLine.length > 140 ? `${singleLine.slice(0, 137)}\u2026` : singleLine || "(empty SQL)";
 }
 
-// src/editor/ddl/DDLTab.tsx
-function DDLTab(props) {
-  const { tab, conn, services: services2 } = props;
-  const [ddl2, setDdl] = d2("");
-  const [error, setError] = d2(null);
-  const [loading, setLoading] = d2(true);
-  const [attempt, setAttempt] = d2(0);
-  A2(() => {
-    let alive = true;
-    setLoading(true);
-    void services2.withPassword(conn, () => services2.request("meta.ddl", {
-      conn,
-      schema: tab.schema,
-      name: tab.name,
-      kind: tab.objectKind
-    })).then((result) => {
-      if (alive) setDdl(result.ddl);
-    }).catch((reason) => {
-      if (alive) setError(reason instanceof Error ? reason.message : String(reason));
-    }).finally(() => {
-      if (alive) setLoading(false);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [conn.id, tab.schema, tab.name, tab.objectKind, attempt]);
-  return /* @__PURE__ */ a4("section", { class: "ddl-tab", children: [
-    /* @__PURE__ */ a4("header", { class: "view-toolbar", children: [
-      /* @__PURE__ */ a4("div", { children: [
-        /* @__PURE__ */ a4("p", { class: "eyebrow", children: tab.schema }),
-        /* @__PURE__ */ a4("h1", { children: tab.name })
-      ] }),
-      /* @__PURE__ */ a4("button", { type: "button", disabled: loading || Boolean(error), onClick: () => services2.copyText(ddl2) || services2.notify("Copy failed", "error"), children: "Copy DDL" })
-    ] }),
-    loading && /* @__PURE__ */ a4("p", { class: "loading-line", children: [
-      /* @__PURE__ */ a4("span", { class: "spinner" }),
-      " Loading DDL\u2026"
-    ] }),
-    error && /* @__PURE__ */ a4("div", { class: "error-panel", children: [
-      /* @__PURE__ */ a4("p", { children: error }),
-      /* @__PURE__ */ a4("button", { onClick: () => {
-        setError(null);
-        setAttempt((value2) => value2 + 1);
-      }, children: "Retry" })
-    ] }),
-    !loading && !error && /* @__PURE__ */ a4("pre", { class: "ddl-source", children: /* @__PURE__ */ a4("code", { children: ddl2 }) })
-  ] });
-}
-
-// src/editor/export/runExport.ts
-var mimeTypes = {
-  csv: "text/csv;charset=utf-8",
-  json: "application/json;charset=utf-8",
-  sql: "application/sql;charset=utf-8",
-  markdown: "text/markdown;charset=utf-8"
-};
-function errorCode(error) {
-  if (!error || typeof error !== "object") return void 0;
-  const code2 = error.code;
-  return typeof code2 === "string" ? code2 : void 0;
-}
-async function runExport(services2, input, suggestedName) {
-  const started = await services2.request("export.start", input);
-  const chunks = [];
-  for (let index = 0; index < started.chunks; index++) {
-    const chunk = await services2.request("export.chunk", { exportId: started.exportId, index });
-    chunks.push(chunk.data);
-  }
-  const data = chunks.join("");
-  const metadata = { rows: started.rows, truncated: started.truncated };
-  const save = async () => {
-    const result = await services2.saveAs({ suggestedName, mimeType: mimeTypes[input.format], data });
-    return { ...metadata, state: result.status };
-  };
-  try {
-    return await save();
-  } catch (error) {
-    if (errorCode(error) !== "not_permitted") throw error;
-    return { state: "ready", ...metadata, save };
-  }
-}
-
 // src/editor/grid/gridLogic.ts
 var PageCache = class {
   source;
@@ -26378,6 +26529,258 @@ function Grid(props) {
   ] });
 }
 
+// src/editor/console/NoSqlConsoleTab.tsx
+function csvField(value2) {
+  return /[",\r\n]/.test(value2) ? `"${value2.replaceAll('"', '""')}"` : value2;
+}
+function NoSqlConsoleTab(props) {
+  const { conn, services: services2 } = props;
+  const redis = conn.driver === "redis";
+  const title = redis ? "Redis command" : "Mongo statement";
+  const history2 = (queryHistoryByConnection.value[conn.id] ?? []).filter((entry) => entry.driver === conn.driver);
+  const [statement, setStatement] = d2("");
+  const [answer, setAnswer] = d2(null);
+  const [error, setError] = d2("");
+  const [busy, setBusy] = d2(false);
+  const [historyOpen, setHistoryOpen] = d2(false);
+  const [historyIndex, setHistoryIndex] = d2(-1);
+  const [elapsedMs, setElapsedMs] = d2(null);
+  const input = T2(null);
+  const source = w2(() => ({
+    columns: answer?.columns ?? [],
+    async load(offset, limit) {
+      const rows = answer?.rows ?? [];
+      return { rows: rows.slice(offset, offset + limit), total: rows.length, hasMore: offset + limit < rows.length };
+    },
+    async cell(row, col) {
+      const value2 = answer?.rows[row]?.[col] ?? null;
+      return { value: value2 === null ? null : displayCell(value2), kind: "text" };
+    }
+  }), [answer]);
+  const [sort, setSort] = d2([]);
+  const [filter, setFilter] = d2({ columns: {}, search: "" });
+  A2(() => {
+    if (!props.isActive) return;
+    activeResultStatus.value = { tabId: props.tabId, rowCount: answer?.rows.length ?? null, elapsedMs };
+  }, [props.isActive, props.tabId, answer, elapsedMs]);
+  const pending = noSqlHistoryInsertRequest.value;
+  A2(() => {
+    if (!pending || pending.consoleId !== props.consoleId) return;
+    setStatement(pending.statement);
+    input.current?.focus();
+    if (noSqlHistoryInsertRequest.value?.nonce === pending.nonce) noSqlHistoryInsertRequest.value = null;
+  }, [pending?.nonce, props.consoleId]);
+  async function execute(confirmed) {
+    return services2.withPassword(conn, () => redis ? services2.request("redis.command", { conn, command: statement, confirmed }) : services2.request("mongo.console", { conn, statement, confirmed }));
+  }
+  async function run() {
+    const text = statement.trim();
+    if (!text || busy) return;
+    setBusy(true);
+    setError("");
+    setElapsedMs(null);
+    const started = Date.now();
+    let ok = false;
+    try {
+      let result;
+      try {
+        result = await execute(false);
+      } catch (requestError) {
+        const parsed = parseAppError(requestError);
+        if (parsed.code !== "confirm_required") throw requestError;
+        const accepted = await services2.confirm({
+          title: `Confirm ${redis ? "Redis command" : "MongoDB statement"}`,
+          message: parsed.message,
+          confirmLabel: "Run command",
+          danger: true
+        });
+        if (!accepted) return;
+        result = await execute(true);
+      }
+      setAnswer(result);
+      setSort([]);
+      setFilter({ columns: {}, search: "" });
+      ok = true;
+    } catch (requestError) {
+      const parsed = parseAppError(requestError);
+      setError(parsed.message);
+    } finally {
+      const elapsed = Math.max(0, Date.now() - started);
+      setElapsedMs(elapsed);
+      const oldEntries = (queryHistoryByConnection.value[conn.id] ?? []).filter((entry2) => entry2.driver === conn.driver);
+      const entry = { sql: text, at: new Date(started).toISOString(), elapsedMs: elapsed, ok, driver: conn.driver };
+      const next = appendHistory(oldEntries, entry);
+      const merged = mergeConnectionHistory(conn.id, next);
+      void orca.storage.set(`history:${conn.id}`, merged).catch(() => {
+      });
+      setBusy(false);
+    }
+  }
+  A2(() => {
+    if (!props.isActive) return;
+    const onRun = () => {
+      void run();
+    };
+    window.addEventListener("dbx:nosql-run", onRun);
+    return () => window.removeEventListener("dbx:nosql-run", onRun);
+  }, [props.isActive, run]);
+  function restoreHistory(index) {
+    if (!history2.length) return;
+    const nextIndex = Math.min(history2.length - 1, Math.max(0, index));
+    setHistoryIndex(nextIndex);
+    setStatement(history2[nextIndex]?.sql ?? "");
+  }
+  async function exportResult(format) {
+    if (!answer) return;
+    if (format !== "json" && format !== "csv") {
+      services2.notify("NoSQL console results export as JSON or CSV.", "info");
+      return;
+    }
+    const records = answer.rows.map((row) => Object.fromEntries(answer.columns.map((column, index) => [column.name, row[index] === null || row[index] === void 0 ? null : displayCell(row[index])])));
+    const data = format === "json" ? JSON.stringify(records, null, 2) : [answer.columns.map((column) => csvField(column.name)).join(","), ...answer.rows.map((row) => answer.columns.map((_4, index) => csvField(row[index] == null ? "" : displayCell(row[index]))).join(","))].join("\r\n");
+    const result = await services2.saveAs({ suggestedName: `result.${format}`, mimeType: format === "json" ? "application/json" : "text/csv", data });
+    if (result.status === "saved") services2.notify(`Exported ${records.length.toLocaleString()} rows`);
+  }
+  const toolbar = /* @__PURE__ */ a4($, { children: [
+    /* @__PURE__ */ a4("span", { class: "nosql-result-summary", children: answer?.summary ?? "" }),
+    /* @__PURE__ */ a4("button", { type: "button", class: "primary", onClick: () => void run(), disabled: busy || !statement.trim(), children: busy ? "Running\u2026" : "Run" }),
+    /* @__PURE__ */ a4("button", { type: "button", onClick: () => {
+      setStatement("");
+      input.current?.focus();
+    }, children: "Clear" }),
+    /* @__PURE__ */ a4("button", { type: "button", onClick: () => setHistoryOpen((value2) => !value2), "aria-expanded": historyOpen, children: "History" })
+  ] });
+  return /* @__PURE__ */ a4("section", { class: "nosql-console-tab", "aria-label": title, children: [
+    /* @__PURE__ */ a4("div", { class: "nosql-console-editor", children: [
+      /* @__PURE__ */ a4("header", { class: "nosql-console-heading", children: [
+        /* @__PURE__ */ a4("span", { children: redis ? "REDIS COMMAND" : "MONGO STATEMENT" }),
+        /* @__PURE__ */ a4("span", { children: conn.readOnly ? "Read only" : "Writes ask first" })
+      ] }),
+      /* @__PURE__ */ a4(
+        "textarea",
+        {
+          ref: input,
+          "aria-label": title,
+          rows: redis ? 2 : 5,
+          value: statement,
+          placeholder: redis ? "GET cache:profile:42" : 'db.users.find({"active": true}).sort({"createdAt": -1}).limit(50)',
+          onInput: (event) => setStatement(event.currentTarget.value),
+          onKeyDown: (event) => {
+            if (redis && event.key === "Enter" && !event.shiftKey || !redis && (event.metaKey || event.ctrlKey) && event.key === "Enter") {
+              event.preventDefault();
+              void run();
+            } else if (event.key === "ArrowUp" && event.currentTarget.selectionStart === 0 && history2.length) {
+              event.preventDefault();
+              restoreHistory(historyIndex < 0 ? 0 : historyIndex + 1);
+            } else if (event.key === "ArrowDown" && historyIndex >= 0) {
+              event.preventDefault();
+              if (historyIndex === 0) {
+                setHistoryIndex(-1);
+                setStatement("");
+              } else restoreHistory(historyIndex - 1);
+            }
+          }
+        }
+      ),
+      /* @__PURE__ */ a4("p", { class: "nosql-console-hint", children: redis ? "Enter runs one command. Quote arguments that contain spaces." : "Ctrl/\u2318+Enter runs the statement. Arguments use relaxed EJSON." }),
+      error && /* @__PURE__ */ a4("div", { class: "nosql-error", role: "alert", children: error }),
+      historyOpen && /* @__PURE__ */ a4("aside", { class: "nosql-history", "aria-label": "Command history", children: [
+        /* @__PURE__ */ a4("strong", { children: "Recent commands" }),
+        !history2.length ? /* @__PURE__ */ a4("span", { children: "No commands yet." }) : history2.map((entry, index) => /* @__PURE__ */ a4("button", { type: "button", onClick: () => {
+          setStatement(entry.sql);
+          setHistoryOpen(false);
+        }, title: entry.sql, children: [
+          /* @__PURE__ */ a4("span", { children: entry.sql.replace(/\s+/g, " ").slice(0, 96) }),
+          /* @__PURE__ */ a4("time", { children: entry.ok ? "Success" : "Error" })
+        ] }, `${entry.at}:${index}`))
+      ] })
+    ] }),
+    /* @__PURE__ */ a4("div", { class: "nosql-console-results", children: /* @__PURE__ */ a4(Grid, { source, sort, onSortChange: setSort, filter, onFilterChange: setFilter, services: services2, toolbar, onExport: (format) => void exportResult(format), onSelectionChange: props.isActive ? props.onSelectionChange : void 0 }) })
+  ] });
+}
+
+// src/editor/ddl/DDLTab.tsx
+function DDLTab(props) {
+  const { tab, conn, services: services2 } = props;
+  const [ddl2, setDdl] = d2("");
+  const [error, setError] = d2(null);
+  const [loading, setLoading] = d2(true);
+  const [attempt, setAttempt] = d2(0);
+  A2(() => {
+    let alive = true;
+    setLoading(true);
+    void services2.withPassword(conn, () => services2.request("meta.ddl", {
+      conn,
+      schema: tab.schema,
+      name: tab.name,
+      kind: tab.objectKind
+    })).then((result) => {
+      if (alive) setDdl(result.ddl);
+    }).catch((reason) => {
+      if (alive) setError(reason instanceof Error ? reason.message : String(reason));
+    }).finally(() => {
+      if (alive) setLoading(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [conn.id, tab.schema, tab.name, tab.objectKind, attempt]);
+  return /* @__PURE__ */ a4("section", { class: "ddl-tab", children: [
+    /* @__PURE__ */ a4("header", { class: "view-toolbar", children: [
+      /* @__PURE__ */ a4("div", { children: [
+        /* @__PURE__ */ a4("p", { class: "eyebrow", children: tab.schema }),
+        /* @__PURE__ */ a4("h1", { children: tab.name })
+      ] }),
+      /* @__PURE__ */ a4("button", { type: "button", disabled: loading || Boolean(error), onClick: () => services2.copyText(ddl2) || services2.notify("Copy failed", "error"), children: "Copy DDL" })
+    ] }),
+    loading && /* @__PURE__ */ a4("p", { class: "loading-line", children: [
+      /* @__PURE__ */ a4("span", { class: "spinner" }),
+      " Loading DDL\u2026"
+    ] }),
+    error && /* @__PURE__ */ a4("div", { class: "error-panel", children: [
+      /* @__PURE__ */ a4("p", { children: error }),
+      /* @__PURE__ */ a4("button", { onClick: () => {
+        setError(null);
+        setAttempt((value2) => value2 + 1);
+      }, children: "Retry" })
+    ] }),
+    !loading && !error && /* @__PURE__ */ a4("pre", { class: "ddl-source", children: /* @__PURE__ */ a4("code", { children: ddl2 }) })
+  ] });
+}
+
+// src/editor/export/runExport.ts
+var mimeTypes = {
+  csv: "text/csv;charset=utf-8",
+  json: "application/json;charset=utf-8",
+  sql: "application/sql;charset=utf-8",
+  markdown: "text/markdown;charset=utf-8"
+};
+function errorCode(error) {
+  if (!error || typeof error !== "object") return void 0;
+  const code2 = error.code;
+  return typeof code2 === "string" ? code2 : void 0;
+}
+async function runExport(services2, input, suggestedName) {
+  const started = await services2.request("export.start", input);
+  const chunks = [];
+  for (let index = 0; index < started.chunks; index++) {
+    const chunk = await services2.request("export.chunk", { exportId: started.exportId, index });
+    chunks.push(chunk.data);
+  }
+  const data = chunks.join("");
+  const metadata = { rows: started.rows, truncated: started.truncated };
+  const save = async () => {
+    const result = await services2.saveAs({ suggestedName, mimeType: mimeTypes[input.format], data });
+    return { ...metadata, state: result.status };
+  };
+  try {
+    return await save();
+  } catch (error) {
+    if (errorCode(error) !== "not_permitted") throw error;
+    return { state: "ready", ...metadata, save };
+  }
+}
+
 // src/editor/grid/ResultGrid.tsx
 function ResultGrid(props) {
   const [sort, setSort] = d2([]);
@@ -26588,6 +26991,244 @@ function TableTab(props) {
   ] });
 }
 
+// src/editor/table/MongoCollectionTab.tsx
+function MongoCollectionTab(props) {
+  const [filterDraft, setFilterDraft] = d2("");
+  const [sortDraft, setSortDraft] = d2("");
+  const [projectionDraft, setProjectionDraft] = d2("");
+  const [filter, setFilter] = d2("");
+  const [sortText, setSortText] = d2("");
+  const [projection, setProjection] = d2("");
+  const [count, setCount] = d2(null);
+  const [refreshVersion, setRefreshVersion] = d2(0);
+  const [busyExport, setBusyExport] = d2(false);
+  const [error, setError] = d2("");
+  const [sort, setSort] = d2([]);
+  const [gridFilter, setGridFilter] = d2({ columns: {}, search: "" });
+  const documentRequest = T2(0);
+  const knownColumns = T2([]);
+  const knownRows = T2(/* @__PURE__ */ new Map());
+  const source = w2(() => ({
+    columns: knownColumns.current,
+    async load(offset, limit) {
+      const started = Date.now();
+      const answer = await props.services.withPassword(props.conn, () => props.services.request("mongo.collection.page", {
+        conn: props.conn,
+        database: props.database,
+        collection: props.collection,
+        filter: filter || void 0,
+        sort: sortText || void 0,
+        projection: projection || void 0,
+        columns: knownColumns.current.length ? knownColumns.current : void 0,
+        offset,
+        limit: Math.min(200, limit)
+      }));
+      setCount(answer.count);
+      setError("");
+      if (props.isActive) activeResultStatus.value = { tabId: props.tabId, rowCount: answer.count, elapsedMs: Date.now() - started };
+      knownColumns.current.splice(0, knownColumns.current.length, ...answer.columns);
+      answer.rows.forEach((row, index) => knownRows.current.set(offset + index, row));
+      return { rows: answer.rows, total: answer.count, hasMore: offset + answer.rows.length < answer.count };
+    },
+    async cell(row, col) {
+      const value2 = knownRows.current.get(row)?.[col];
+      return { value: value2 == null ? null : displayCell(value2), kind: "text" };
+    }
+  }), [props.conn, props.database, props.collection, props.services, props.isActive, props.tabId, filter, sortText, projection, refreshVersion]);
+  A2(() => {
+    setCount(null);
+    setError("");
+  }, [props.conn.id, props.database, props.collection, filter, sortText, projection, refreshVersion]);
+  const inspectDocument = b((selection) => {
+    props.onSelectionChange(selection);
+    if (selection.rowIndex === null) return;
+    const requestId = ++documentRequest.current;
+    void props.services.withPassword(props.conn, () => props.services.request("mongo.collection.document", {
+      conn: props.conn,
+      database: props.database,
+      collection: props.collection,
+      filter: filter || void 0,
+      sort: sortText || void 0,
+      projection: projection || void 0,
+      offset: selection.rowIndex
+    })).then((answer) => {
+      if (requestId === documentRequest.current) props.onSelectionChange({ ...selection, documentJson: answer.document });
+    }).catch(() => {
+      if (requestId === documentRequest.current) props.onSelectionChange({ ...selection, documentJson: null });
+    });
+  }, [props.conn, props.database, props.collection, props.onSelectionChange, props.services, filter, sortText, projection]);
+  async function exportCollection(format) {
+    if (format !== "json" && format !== "csv") {
+      props.services.notify("MongoDB collections export as JSON or CSV.", "info");
+      return;
+    }
+    setBusyExport(true);
+    try {
+      const result = await props.services.withPassword(props.conn, () => props.services.request("mongo.export.start", {
+        conn: props.conn,
+        database: props.database,
+        collection: props.collection,
+        filter: filter || void 0,
+        sort: sortText || void 0,
+        projection: projection || void 0,
+        format
+      }));
+      let data = "";
+      for (let index = 0; index < result.chunks; index += 1) {
+        data += (await props.services.request("export.chunk", { exportId: result.exportId, index })).data;
+      }
+      const saved = await props.services.saveAs({
+        suggestedName: `${props.collection}.${format}`,
+        mimeType: format === "json" ? "application/json" : "text/csv",
+        data
+      });
+      if (saved.status === "saved") props.services.notify(`Exported ${formatRowCount(result.rows)}${result.truncated ? " (truncated)" : ""}`);
+    } catch (exportError) {
+      props.services.notify(exportError instanceof Error ? exportError.message : String(exportError), "error");
+    } finally {
+      setBusyExport(false);
+    }
+  }
+  const toolbar = /* @__PURE__ */ a4($, { children: [
+    /* @__PURE__ */ a4("span", { class: "nosql-result-summary", children: count === null ? "Count pending" : `${formatRowCount(count)} documents` }),
+    /* @__PURE__ */ a4("button", { type: "button", onClick: () => {
+      knownColumns.current.length = 0;
+      knownRows.current.clear();
+      setRefreshVersion((value2) => value2 + 1);
+    }, children: "Refresh" }),
+    /* @__PURE__ */ a4("button", { type: "button", disabled: busyExport, onClick: () => void exportCollection("json"), children: busyExport ? "Exporting\u2026" : "Export JSON" }),
+    /* @__PURE__ */ a4("button", { type: "button", disabled: busyExport, onClick: () => void exportCollection("csv"), children: "Export CSV" })
+  ] });
+  return /* @__PURE__ */ a4("section", { class: "mongo-collection-tab", children: [
+    /* @__PURE__ */ a4("header", { class: "nosql-object-heading", children: [
+      /* @__PURE__ */ a4("div", { children: [
+        /* @__PURE__ */ a4("p", { class: "eyebrow", children: [
+          "MONGODB COLLECTION \xB7 ",
+          props.database
+        ] }),
+        /* @__PURE__ */ a4("h1", { children: props.collection })
+      ] }),
+      /* @__PURE__ */ a4("span", { children: count === null ? "\u2014 documents" : `${formatRowCount(count)} documents` })
+    ] }),
+    /* @__PURE__ */ a4("div", { class: "mongo-query-fields", children: [
+      /* @__PURE__ */ a4("label", { children: [
+        "Filter \xB7 relaxed EJSON",
+        /* @__PURE__ */ a4("input", { value: filterDraft, placeholder: '{"active": true}', onInput: (event) => setFilterDraft(event.currentTarget.value) })
+      ] }),
+      /* @__PURE__ */ a4("label", { children: [
+        "Sort",
+        /* @__PURE__ */ a4("input", { value: sortDraft, placeholder: '{"createdAt": -1}', onInput: (event) => setSortDraft(event.currentTarget.value) })
+      ] }),
+      /* @__PURE__ */ a4("label", { children: [
+        "Projection",
+        /* @__PURE__ */ a4("input", { value: projectionDraft, placeholder: '{"name": 1, "email": 1}', onInput: (event) => setProjectionDraft(event.currentTarget.value) })
+      ] }),
+      /* @__PURE__ */ a4("button", { type: "button", class: "primary", onClick: () => {
+        knownColumns.current.length = 0;
+        knownRows.current.clear();
+        setFilter(filterDraft.trim());
+        setSortText(sortDraft.trim());
+        setProjection(projectionDraft.trim());
+        setSort([]);
+        setGridFilter({ columns: {}, search: "" });
+        setRefreshVersion((value2) => value2 + 1);
+      }, children: "Apply" })
+    ] }),
+    error && /* @__PURE__ */ a4("div", { class: "nosql-error", role: "alert", children: [
+      error,
+      /* @__PURE__ */ a4("button", { type: "button", onClick: () => setRefreshVersion((value2) => value2 + 1), children: "Retry" })
+    ] }),
+    /* @__PURE__ */ a4(Grid, { source, sort, onSortChange: setSort, filter: gridFilter, onFilterChange: setGridFilter, services: props.services, toolbar, onExport: (format) => void exportCollection(format), onSelectionChange: props.isActive ? inspectDocument : void 0 })
+  ] });
+}
+
+// src/editor/table/RedisKeyTab.tsx
+function RedisKeyTab(props) {
+  const [view, setView] = d2(null);
+  const [error, setError] = d2("");
+  const [busy, setBusy] = d2(false);
+  const [sort, setSort] = d2([]);
+  const [filter, setFilter] = d2({ columns: {}, search: "" });
+  const load = b(async (append = false) => {
+    setBusy(true);
+    setError("");
+    try {
+      const current = append ? view : null;
+      const answer = await props.services.withPassword(props.conn, () => props.services.request("redis.key", {
+        conn: props.conn,
+        databaseIndex: props.databaseIndex,
+        key: props.redisKey,
+        ...current?.nextCursor ? { cursor: current.nextCursor } : {},
+        ...current && ["list", "zset"].includes(current.type) ? { offset: current.rows.length } : {},
+        count: 200
+      }));
+      setView(current && append ? { ...answer, rows: [...current.rows, ...answer.rows], columns: answer.columns.length ? answer.columns : current.columns } : answer);
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : String(requestError));
+    } finally {
+      setBusy(false);
+    }
+  }, [props.conn, props.databaseIndex, props.redisKey, props.services, view]);
+  A2(() => {
+    void load(false);
+  }, [props.conn.id, props.databaseIndex, props.redisKey]);
+  A2(() => {
+    if (props.isActive) activeResultStatus.value = { tabId: props.tabId, rowCount: view?.length ?? view?.rows.length ?? null, elapsedMs: null };
+  }, [props.isActive, props.tabId, view]);
+  const rows = view?.rows ?? [];
+  const columns = view?.columns ?? [];
+  const source = w2(() => ({
+    columns,
+    async load(offset, limit) {
+      return { rows: rows.slice(offset, offset + limit), total: rows.length, hasMore: false };
+    },
+    async cell(row, col) {
+      const item = rows[row]?.[col] ?? null;
+      return { value: item === null ? null : String(item), kind: "text" };
+    }
+  }), [columns, rows]);
+  const ttl = view?.ttl === -1 ? "No expiry" : view?.ttl === -2 ? "Key missing" : view ? `${view.ttl}s` : "\u2014";
+  const toolbar = /* @__PURE__ */ a4($, { children: [
+    /* @__PURE__ */ a4("span", { class: "nosql-result-summary", children: view?.length === null || view?.length === void 0 ? "" : `${view.length.toLocaleString()} ${view.type === "string" ? "bytes" : "items"}` }),
+    /* @__PURE__ */ a4("span", { class: "redis-key-ttl", children: [
+      "TTL ",
+      ttl
+    ] }),
+    view?.memoryBytes !== null && view?.memoryBytes !== void 0 && /* @__PURE__ */ a4("span", { children: [
+      view.memoryBytes.toLocaleString(),
+      " bytes"
+    ] }),
+    /* @__PURE__ */ a4("button", { type: "button", onClick: () => void load(false), disabled: busy, children: busy ? "Loading\u2026" : "Refresh" }),
+    view?.hasMore && /* @__PURE__ */ a4("button", { type: "button", onClick: () => void load(true), disabled: busy, children: "Load more" })
+  ] });
+  return /* @__PURE__ */ a4("section", { class: "redis-key-tab", children: [
+    /* @__PURE__ */ a4("header", { class: "nosql-object-heading", children: [
+      /* @__PURE__ */ a4("div", { children: [
+        /* @__PURE__ */ a4("p", { class: "eyebrow", children: [
+          "REDIS KEY \xB7 DB ",
+          props.databaseIndex
+        ] }),
+        /* @__PURE__ */ a4("h1", { children: props.redisKey })
+      ] }),
+      /* @__PURE__ */ a4("span", { children: view?.type ?? "Loading" })
+    ] }),
+    error && /* @__PURE__ */ a4("div", { class: "nosql-error", role: "alert", children: [
+      error,
+      /* @__PURE__ */ a4("button", { type: "button", onClick: () => void load(false), children: "Retry" })
+    ] }),
+    view?.type === "string" ? /* @__PURE__ */ a4("div", { class: "redis-string-view", children: [
+      /* @__PURE__ */ a4("div", { class: "redis-value-heading", children: [
+        /* @__PURE__ */ a4("strong", { children: view.jsonValue ? "JSON" : "String" }),
+        /* @__PURE__ */ a4("span", { children: [
+          view.length?.toLocaleString() ?? 0,
+          " bytes"
+        ] })
+      ] }),
+      /* @__PURE__ */ a4("pre", { children: view.jsonValue ?? view.textValue ?? "" })
+    ] }) : view && /* @__PURE__ */ a4(Grid, { source, sort, onSortChange: setSort, filter, onFilterChange: setFilter, services: props.services, toolbar, onSelectionChange: props.isActive ? props.onSelectionChange : void 0 })
+  ] });
+}
+
 // src/editor/app/registry.tsx
 function PendingTab({ tab }) {
   return /* @__PURE__ */ a4("section", { class: "empty-view", children: [
@@ -26624,9 +27265,30 @@ function TableView(props) {
   }, [props.tab.id, props.isActive]);
   return props.tab.kind === "table" ? /* @__PURE__ */ a4(TableTab, { tabId: props.tab.id, isActive: props.isActive, onSelectionChange, conn: props.conn, schema: props.tab.schema, table: props.tab.table, services: props.services }) : /* @__PURE__ */ a4(PendingTab, { tab: props.tab });
 }
+function NoSqlConsoleView(props) {
+  const onSelectionChange = b((selection) => {
+    setGridInspectorSelection(props.isActive ? { ...selection, tabId: props.tab.id } : null);
+  }, [props.tab.id, props.isActive]);
+  return props.tab.kind === "nosql-console" ? /* @__PURE__ */ a4(NoSqlConsoleTab, { tabId: props.tab.id, consoleId: props.tab.consoleId, conn: props.conn, isActive: props.isActive, services: props.services, onSelectionChange }) : /* @__PURE__ */ a4(PendingTab, { tab: props.tab });
+}
+function RedisKeyView(props) {
+  const onSelectionChange = b((selection) => {
+    setGridInspectorSelection(props.isActive ? { ...selection, tabId: props.tab.id } : null);
+  }, [props.tab.id, props.isActive]);
+  return props.tab.kind === "redis-key" ? /* @__PURE__ */ a4(RedisKeyTab, { tabId: props.tab.id, databaseIndex: props.tab.databaseIndex, redisKey: props.tab.key, conn: props.conn, services: props.services, isActive: props.isActive, onSelectionChange }) : /* @__PURE__ */ a4(PendingTab, { tab: props.tab });
+}
+function MongoCollectionView(props) {
+  const onSelectionChange = b((selection) => {
+    setGridInspectorSelection(props.isActive ? { ...selection, tabId: props.tab.id } : null);
+  }, [props.tab.id, props.isActive]);
+  return props.tab.kind === "mongo-collection" ? /* @__PURE__ */ a4(MongoCollectionTab, { tabId: props.tab.id, database: props.tab.database, collection: props.tab.collection, conn: props.conn, services: props.services, isActive: props.isActive, onSelectionChange }) : /* @__PURE__ */ a4(PendingTab, { tab: props.tab });
+}
 var tabViews = {
   console: ConsoleView,
+  "nosql-console": NoSqlConsoleView,
   table: TableView,
+  "redis-key": RedisKeyView,
+  "mongo-collection": MongoCollectionView,
   ddl: DdlView,
   connection: ConnectionView
 };
@@ -26656,7 +27318,7 @@ function connectionClass(conn) {
 }
 function driverLabel(conn) {
   if (!conn) return "No connection";
-  return conn.driver === "postgres" ? "PostgreSQL" : conn.driver === "mysql" ? "MySQL" : "Oracle";
+  return conn.driver === "postgres" ? "PostgreSQL" : conn.driver === "mysql" ? "MySQL" : conn.driver === "oracle" ? "Oracle" : conn.driver === "redis" ? "Redis" : "MongoDB";
 }
 function activeTab() {
   return tabs.value.find((tab) => tab.id === activeTabId.value);
@@ -26684,10 +27346,13 @@ function TopToolbar({ onAddConnection }) {
   const conn = connections.find((item) => item.id === selectedConnId);
   const consoleTools = activeConsoleTools.value;
   const isConsole = current?.kind === "console" && Boolean(consoleTools && consoleTools.conn.id === current.connId);
+  const isNoSqlConsole = current?.kind === "nosql-console";
   const inspectorOpen = isInspectorOpen(inspectorOpenByTab.value, current ? inspectorKey(current.id) : null);
   function selectConnection(connId) {
-    const existing = tabs.value.find((tab) => tab.kind === "console" && tab.connId === connId);
+    const conn2 = connections.find((item) => item.id === connId);
+    const existing = tabs.value.find((tab) => (tab.kind === "console" || tab.kind === "nosql-console") && tab.connId === connId && (conn2?.driver === "redis" || conn2?.driver === "mongodb" ? tab.kind === "nosql-console" : tab.kind === "console"));
     if (existing) activeTabId.value = existing.id;
+    else if (conn2?.driver === "redis" || conn2?.driver === "mongodb") newNoSqlConsole(connId);
     else newConsole(connId);
   }
   function toggleCurrentInspector() {
@@ -26720,19 +27385,19 @@ function TopToolbar({ onAddConnection }) {
         ] }, item.id))
       ] })
     ] }),
-    /* @__PURE__ */ a4("label", { class: "toolbar-select schema-picker", children: /* @__PURE__ */ a4("select", { "aria-label": "Schema", value: consoleTools?.schema ?? (current?.kind === "table" || current?.kind === "ddl" ? current.schema : ""), disabled: !isConsole || !consoleTools?.schemas.length, onChange: (event) => consoleTools?.chooseSchema(event.currentTarget.value), children: [
+    !isNoSqlConsole && /* @__PURE__ */ a4("label", { class: "toolbar-select schema-picker", children: /* @__PURE__ */ a4("select", { "aria-label": "Schema", value: consoleTools?.schema ?? (current?.kind === "table" || current?.kind === "ddl" ? current.schema : ""), disabled: !isConsole || !consoleTools?.schemas.length, onChange: (event) => consoleTools?.chooseSchema(event.currentTarget.value), children: [
       !consoleTools?.schemas.length && (current?.kind === "table" || current?.kind === "ddl" ? /* @__PURE__ */ a4("option", { value: current.schema, children: current.schema }) : /* @__PURE__ */ a4("option", { value: "", children: "Schema" })),
       consoleTools?.schemas.map((item) => /* @__PURE__ */ a4("option", { value: item.name, children: item.name }, item.name))
     ] }) }),
-    conn?.readOnly ? /* @__PURE__ */ a4("span", { class: "toolbar-mode readonly", children: "Read only" }) : /* @__PURE__ */ a4("span", { class: "toolbar-mode", children: "Tx: Auto" }),
+    conn?.readOnly ? /* @__PURE__ */ a4("span", { class: "toolbar-mode readonly", children: "Read only" }) : isNoSqlConsole ? /* @__PURE__ */ a4("span", { class: "toolbar-mode", children: "Writes ask first" }) : /* @__PURE__ */ a4("span", { class: "toolbar-mode", children: "Tx: Auto" }),
     /* @__PURE__ */ a4("div", { class: "toolbar-spacer" }),
     /* @__PURE__ */ a4("button", { type: "button", class: "command-trigger", id: "command-trigger", "aria-label": "Open command palette", onClick: () => window.dispatchEvent(new Event("dbx:open-palette")), children: [
       svg("search"),
       /* @__PURE__ */ a4("span", { children: "Search tables, run commands" }),
       /* @__PURE__ */ a4("kbd", { children: isMacOSPlatform() ? "\u2318K" : "Ctrl+K" })
     ] }),
-    /* @__PURE__ */ a4("button", { type: "button", class: "ide-run primary", disabled: !isConsole || consoleTools?.isRunning, onClick: () => consoleTools?.run(), title: "Run statement (Mod+Enter)", children: "\u25B6 Run" }),
-    /* @__PURE__ */ a4("button", { type: "button", class: "ide-run-secondary", disabled: !isConsole || consoleTools?.isRunning, onClick: () => consoleTools?.runScript(), title: "Run script (Shift+Mod+Enter)", children: "Script" }),
+    !isNoSqlConsole && /* @__PURE__ */ a4("button", { type: "button", class: "ide-run primary", disabled: !isConsole || consoleTools?.isRunning, onClick: () => consoleTools?.run(), title: "Run statement (Mod+Enter)", children: "\u25B6 Run" }),
+    !isNoSqlConsole && /* @__PURE__ */ a4("button", { type: "button", class: "ide-run-secondary", disabled: !isConsole || consoleTools?.isRunning, onClick: () => consoleTools?.runScript(), title: "Run script (Shift+Mod+Enter)", children: "Script" }),
     isConsole && consoleTools?.isRunning && /* @__PURE__ */ a4("button", { type: "button", class: "ide-cancel", onClick: () => consoleTools.cancel(), children: "Cancel" }),
     isConsole && consoleTools && /* @__PURE__ */ a4("label", { class: "max-rows-picker", children: [
       /* @__PURE__ */ a4("span", { children: "Rows" }),
@@ -26855,7 +27520,7 @@ function EditorWorkspace({ onAddConnection, services: services2 }) {
         /* @__PURE__ */ a4("button", { type: "button", id: `tab-${tab.id}`, role: "tab", "aria-controls": `panel-${tab.id}`, "aria-selected": activeId === tab.id, onClick: () => {
           activeTabId.value = tab.id;
         }, title: titleOf(tab), children: [
-          /* @__PURE__ */ a4("span", { class: `tab-kind tab-kind-${tab.kind}`, "aria-hidden": "true", children: tab.kind === "console" ? "\u203A_" : tab.kind === "table" ? "\u25A6" : tab.kind === "ddl" ? "{ }" : "\u2699" }),
+          /* @__PURE__ */ a4("span", { class: `tab-kind tab-kind-${tab.kind}`, "aria-hidden": "true", children: tab.kind === "console" || tab.kind === "nosql-console" ? "\u203A_" : tab.kind === "table" || tab.kind === "mongo-collection" ? "\u25A6" : tab.kind === "redis-key" ? "\u25C7" : tab.kind === "ddl" ? "{ }" : "\u2699" }),
           /* @__PURE__ */ a4("span", { class: "tab-title", children: titleOf(tab) })
         ] }),
         /* @__PURE__ */ a4("button", { class: "tab-close", type: "button", "aria-label": `Close ${titleOf(tab)}`, title: isMacOSPlatform() ? "Close tab (\u21E7\u2318W)" : "Close tab (Ctrl+Shift+W)", onClick: (event) => {
@@ -26879,7 +27544,20 @@ function EditorWorkspace({ onAddConnection, services: services2 }) {
         /* @__PURE__ */ a4("span", { "aria-hidden": "true", children: "\u203A" }),
         /* @__PURE__ */ a4("strong", { children: current.kind === "table" ? current.table : current.name })
       ] }),
-      current.kind === "console" && /* @__PURE__ */ a4("strong", { children: current.title }),
+      current.kind === "mongo-collection" && /* @__PURE__ */ a4($, { children: [
+        /* @__PURE__ */ a4("span", { children: current.database }),
+        /* @__PURE__ */ a4("span", { "aria-hidden": "true", children: "\u203A" }),
+        /* @__PURE__ */ a4("strong", { children: current.collection })
+      ] }),
+      current.kind === "redis-key" && /* @__PURE__ */ a4($, { children: [
+        /* @__PURE__ */ a4("span", { children: [
+          "DB ",
+          current.databaseIndex
+        ] }),
+        /* @__PURE__ */ a4("span", { "aria-hidden": "true", children: "\u203A" }),
+        /* @__PURE__ */ a4("strong", { children: current.key })
+      ] }),
+      (current.kind === "console" || current.kind === "nosql-console") && /* @__PURE__ */ a4("strong", { children: current.title }),
       current.kind === "connection" && /* @__PURE__ */ a4("strong", { children: titleOf(current) })
     ] }),
     /* @__PURE__ */ a4("div", { class: "tab-content", children: values.length > 0 ? values.map((tab) => /* @__PURE__ */ a4("div", { class: "tab-panel", id: `panel-${tab.id}`, role: "tabpanel", "aria-labelledby": `tab-${tab.id}`, hidden: activeId !== tab.id, children: renderTab(tab) }, tab.id)) : connections.length === 0 ? /* @__PURE__ */ a4("div", { class: "welcome-state", children: [
@@ -26889,7 +27567,7 @@ function EditorWorkspace({ onAddConnection, services: services2 }) {
       ] }),
       /* @__PURE__ */ a4("p", { class: "eyebrow", children: "A DATABASE WORKSPACE" }),
       /* @__PURE__ */ a4("h1", { children: "Bring your databases together." }),
-      /* @__PURE__ */ a4("p", { children: "Add a PostgreSQL, MySQL, or Oracle connection to browse schemas, tables, and database objects." }),
+      /* @__PURE__ */ a4("p", { children: "Add a PostgreSQL, MySQL, Oracle, Redis, or MongoDB connection to browse database objects and run commands." }),
       /* @__PURE__ */ a4("button", { type: "button", class: "primary large", onClick: onAddConnection, disabled: readOnlyDoc.value, children: "Add connection" })
     ] }) : /* @__PURE__ */ a4("div", { class: "empty-view", children: [
       /* @__PURE__ */ a4("div", { class: "empty-glyph", children: "\u25C8" }),
@@ -26954,7 +27632,8 @@ function InspectorPanel({ services: services2 }) {
           "Row ",
           selection.rowIndex + 1
         ] }),
-        selection.columns.map((column, index) => /* @__PURE__ */ a4("label", { class: "inspector-field", children: [
+        selection.documentJson && /* @__PURE__ */ a4("pre", { class: "inspector-document-json", children: selection.documentJson }),
+        !selection.documentJson && selection.columns.map((column, index) => /* @__PURE__ */ a4("label", { class: "inspector-field", children: [
           /* @__PURE__ */ a4("span", { children: [
             column.name,
             " \xB7 ",
@@ -27010,18 +27689,19 @@ function StatusBar() {
     connectionName: conn?.name,
     driver: conn?.driver,
     schema: tools && conn && tools.conn.id === conn.id ? tools.schema : current?.kind === "table" || current?.kind === "ddl" ? current.schema : null,
-    transactionMode: conn?.readOnly ? "Read only" : "Tx: Auto",
+    transactionMode: conn?.readOnly ? "Read only" : current?.kind === "nosql-console" || current?.kind === "redis-key" || current?.kind === "mongo-collection" ? "NoSQL" : "Tx: Auto",
     line: cursor?.line,
     column: cursor?.column,
     rowCount: metrics?.rowCount,
     elapsedMs: metrics?.elapsedMs
   });
+  const location = current?.kind === "redis-key" ? `Redis DB ${current.databaseIndex}` : current?.kind === "mongo-collection" ? `${current.database}.${current.collection}` : current?.kind === "nosql-console" ? conn?.driver === "redis" ? `Redis DB ${conn.redis?.databaseIndex ?? 0}` : conn?.database ?? "MongoDB" : `Schema: ${content2.schema}`;
   return /* @__PURE__ */ a4("footer", { class: "ide-statusbar", children: [
     conn && /* @__PURE__ */ a4("span", { class: "status-connection", title: `${conn.name} \xB7 ${driverLabel(conn)}`, children: [
       /* @__PURE__ */ a4("i", { class: connectionClass(conn) }),
       content2.connection
     ] }),
-    /* @__PURE__ */ a4("span", { class: "status-segment status-schema", children: content2.schema === "\u2014" ? "Schema: \u2014" : `Schema: ${content2.schema}` }),
+    /* @__PURE__ */ a4("span", { class: "status-segment status-schema", children: location === "Schema: \u2014" ? "Schema: \u2014" : location }),
     content2.transaction && /* @__PURE__ */ a4("span", { class: "status-segment", children: content2.transaction }),
     /* @__PURE__ */ a4("span", { class: "status-spacer" }),
     content2.cursor && /* @__PURE__ */ a4("span", { class: "status-segment", children: content2.cursor }),
@@ -27072,11 +27752,20 @@ function CommandPalette({ onAddConnection }) {
   function activate(item) {
     if (item.kind === "tab" && item.tabId) activeTabId.value = item.tabId;
     else if (item.kind === "connection" && item.connId) {
-      selectConsoleForConnection(item.connId);
+      const conn = doc.value.connections.find((value2) => value2.id === item.connId);
+      if (conn?.driver === "redis" || conn?.driver === "mongodb") {
+        const existing = tabs.value.find((tab) => tab.kind === "nosql-console" && tab.connId === item.connId);
+        if (existing) activeTabId.value = existing.id;
+        else newNoSqlConsole(item.connId);
+      } else selectConsoleForConnection(item.connId);
       activeActivity.value = "database";
       sidebarExpanded.value = true;
     } else if (item.kind === "query" && item.connId && item.sql !== void 0) openHistoryQuery(item.connId, item.sql);
-    else if ((item.kind === "table" || item.kind === "view") && item.connId && item.schema && item.name && item.objectKind) {
+    else if (item.connId && item.key !== void 0 && item.databaseIndex !== void 0) {
+      openTab({ kind: "redis-key", id: `redis-key-tab:${item.connId}:${item.databaseIndex}:${item.key}`, connId: item.connId, databaseIndex: item.databaseIndex, key: item.key, title: item.key });
+    } else if (item.connId && item.database !== void 0 && item.collection !== void 0) {
+      openTab({ kind: "mongo-collection", id: `mongo-tab:${item.connId}:${item.database}:${item.collection}`, connId: item.connId, database: item.database, collection: item.collection, title: item.collection });
+    } else if ((item.kind === "table" || item.kind === "view") && item.connId && item.schema && item.name && item.objectKind) {
       if (item.objectKind === "table") openTab({ kind: "table", id: `table:${item.connId}:${item.schema}:${item.name}`, connId: item.connId, schema: item.schema, table: item.name, title: item.name });
       else openTab({ kind: "ddl", id: `ddl:${item.connId}:${item.schema}:${item.name}:${item.objectKind}`, connId: item.connId, schema: item.schema, name: item.name, objectKind: item.objectKind, title: `DDL: ${item.name}` });
       activeActivity.value = "database";
@@ -27084,7 +27773,12 @@ function CommandPalette({ onAddConnection }) {
     } else if (item.kind === "command") {
       if (item.command === "new-console") {
         const connId = activeConnectionId() ?? doc.value.connections[0]?.id;
-        if (connId) newConsole(connId);
+        const conn = doc.value.connections.find((value2) => value2.id === connId);
+        if (connId && (conn?.driver === "redis" || conn?.driver === "mongodb")) {
+          const existing = tabs.value.find((tab) => tab.kind === "nosql-console" && tab.connId === connId);
+          if (existing) activeTabId.value = existing.id;
+          else newNoSqlConsole(connId);
+        } else if (connId) newConsole(connId);
       } else if (item.command === "add-connection") onAddConnection();
       else if (item.command === "refresh") window.dispatchEvent(new Event("dbx:refresh-explorer"));
       else if (item.command === "toggle-inspector") {
@@ -27093,8 +27787,10 @@ function CommandPalette({ onAddConnection }) {
           const key = inspectorKey(tab.id);
           setInspectorOpen(key, toggleInspector(inspectorOpenByTab.value, key)[key] ?? true);
         }
-      } else if (item.command === "run") activeConsoleTools.value?.run();
-      else if (item.command === "close-tab" && activeTabId.value) closeAndFocus(activeTabId.value);
+      } else if (item.command === "run") {
+        if (activeTab()?.kind === "nosql-console") window.dispatchEvent(new Event("dbx:nosql-run"));
+        else activeConsoleTools.value?.run();
+      } else if (item.command === "close-tab" && activeTabId.value) closeAndFocus(activeTabId.value);
     }
     close();
   }
