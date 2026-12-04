@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { TableQuery } from '../../../src/worker/drivers/driver.ts'
 import { countSql, pageSql, quoteIdent, setSchemaSql } from '../../../src/worker/drivers/pg/sql.ts'
+import { connectionError, describeError } from '../../../src/worker/drivers/pg/errors.ts'
+import { textParser } from '../../../src/worker/drivers/pg/values.ts'
 
 const base: TableQuery = {
   schema: 'my"schema',
@@ -69,4 +71,77 @@ test('search OR across columns, raw where grouped with filters, sort and paging'
     sql: 'SELECT COUNT(*) FROM "my""schema"."order" WHERE FALSE',
     params: []
   })
+})
+
+test('maps PostgreSQL auth, cancelled and server syntax errors with positions', () => {
+  assert.equal(describeError({ code: '28P01', message: 'password authentication failed' }).code, 'auth_failed')
+  assert.equal(describeError({ code: '28000', message: 'invalid authorization' }).code, 'auth_failed')
+  assert.equal(describeError({ code: '57014', message: 'canceling statement due to user request' }).code, 'cancelled')
+  assert.equal(describeError({ code: '42601', message: 'syntax error near "timeout expired"' }).code, 'driver')
+  assert.deepEqual(describeError({ code: '42601', message: 'syntax error', position: '8' }), {
+    code: 'driver', message: 'syntax error (42601)', position: 7
+  })
+})
+
+test('maps network errors with the dial endpoint', () => {
+  for (const code of ['ECONNREFUSED', 'ETIMEDOUT', 'ENOTFOUND', 'EHOSTUNREACH', 'ECONNRESET']) {
+    const error = describeError(connectionError({ code, message: 'connection failed' }, {
+      host: '127.0.0.1', port: 55432, password: 'secret'
+    }))
+    assert.equal(error.code, 'network')
+    assert.match(error.message, /127\.0\.0\.1:55432/)
+    assert.ok(!error.message.includes('secret'))
+  }
+  assert.equal(describeError({ message: 'timeout expired' }).code, 'network')
+  assert.equal(describeError({ message: 'Connection terminated due to connection timeout' }).code, 'network')
+})
+
+test('maps SSL negotiation and certificate errors', () => {
+  for (const error of [
+    { code: 'SELF_SIGNED_CERT_IN_CHAIN', message: 'self signed certificate in certificate chain' },
+    { code: 'ERR_TLS_CERT_ALTNAME_INVALID', message: 'Hostname/IP does not match certificate' },
+    { code: 'ERR_OSSL_PEM_NO_START_LINE', message: 'PEM routines: no start line' },
+    { code: 'CERT_HAS_EXPIRED', message: 'certificate has expired' },
+    { message: 'The server does not support SSL connections' }
+  ]) assert.equal(describeError(error).code, 'tls')
+})
+
+test('redaction preserves network classification for uncoded connect timeouts', () => {
+  const error = connectionError({ message: 'timeout expired' }, { host: 'localhost', port: 5432, password: 'timeout' })
+  assert.equal(describeError(error).code, 'network')
+  assert.match(describeError(error).message, /localhost:5432/)
+  assert.ok(!describeError(error).message.includes('timeout'))
+})
+
+test('connection errors redact passwords even if a library includes them', () => {
+  const error = connectionError({ code: '28P01', message: 'password p@ssword rejected' }, {
+    host: 'localhost', port: 5432, password: 'p@ssword'
+  })
+  assert.equal(describeError(error).code, 'auth_failed')
+  assert.ok(!describeError(error).message.includes('p@ssword'))
+  assert.ok(!String(error).includes('p@ssword'))
+})
+
+test('text parsers preserve precision and server text, including exotic values', () => {
+  const cases: [number, string][] = [
+    [20, '9007199254740993'], [1700, '12345678901234.56789'],
+    [1082, '2026-12-04'], [1114, '2026-12-04 09:00:00.123456'],
+    [1184, '2026-12-04 09:00:00+09'], [1083, '09:00:00.123456'],
+    [1266, '09:00:00+09'], [1186, '1 day 02:00:00'], [790, '$123.45'],
+    [114, '{"x": 9007199254740993}'], [3802, '{"x": 9007199254740993}'],
+    [2950, '74ef1380-6eb2-4e30-89cc-2a86195a2bdf'], [1007, '{1,NULL,3}'],
+    [99999, '(a,b)'], [25, '한글🙂'.repeat(1500)]
+  ]
+  for (const [oid, value] of cases) assert.equal(textParser(oid)(value), value)
+})
+
+test('text parsers convert boolean, small integers, floats and bytea', () => {
+  assert.equal(textParser(16)('t'), true)
+  assert.equal(textParser(16)('f'), false)
+  assert.equal(textParser(21)('-32768'), -32768)
+  assert.equal(textParser(23)('2147483647'), 2147483647)
+  assert.equal(textParser(700)('1.5'), 1.5)
+  assert.equal(textParser(701)('3.141592653589793'), Math.PI)
+  const bytes = textParser(17)('\\x' + 'ff'.repeat(300))
+  assert.deepEqual(bytes, new Uint8Array(300).fill(255))
 })
