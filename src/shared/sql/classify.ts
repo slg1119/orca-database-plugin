@@ -88,7 +88,10 @@ function classifyTokens(tokens: string[], dialect: Dialect): StatementKind {
     return tokens.some((token) => dml.has(token)) ? 'write' : 'read'
   }
   if (first === 'RESET') return dialect === 'mysql' ? 'write' : 'session'
-  if (first === 'EXPLAIN') return classifyExplain(tokens, dialect)
+  if (first === 'EXPLAIN') {
+    if (dialect === 'oracle' && tokens[1] === 'PLAN') return 'write'
+    return classifyExplain(tokens, dialect)
+  }
   if (first === 'SELECT') {
     if (containsPair(tokens, 'FOR', 'UPDATE')) return 'write'
     if (dialect === 'postgres' && topLevel(tokens).includes('INTO')) return 'write'
