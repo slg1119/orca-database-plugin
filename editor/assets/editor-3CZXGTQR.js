@@ -1045,6 +1045,7 @@ var connectionKeys = [
   "id",
   "name",
   "driver",
+  "file",
   "host",
   "port",
   "database",
@@ -1079,13 +1080,18 @@ function parseOrcadb(text) {
   for (const [index, connection] of value2.connections.entries()) {
     const path = `connections[${index}]`;
     if (!isObject(connection)) return fail(`${path} must be an object`);
-    for (const key of ["id", "name", "host"]) {
+    for (const key of ["id", "name"]) {
       if (typeof connection[key] !== "string") return fail(`${path}.${key} must be a string`);
     }
-    if (connection.driver !== "postgres" && connection.driver !== "mysql" && connection.driver !== "oracle") {
-      return fail(`${path}.driver must be postgres, mysql or oracle`);
+    if (connection.driver !== "postgres" && connection.driver !== "mysql" && connection.driver !== "oracle" && connection.driver !== "sqlite") {
+      return fail(`${path}.driver must be postgres, mysql, oracle or sqlite`);
     }
-    if (!Number.isInteger(connection.port)) return fail(`${path}.port must be an integer`);
+    if (connection.driver === "sqlite") {
+      if (typeof connection.file !== "string" || !connection.file.trim()) return fail(`${path}.file must be a non-empty string`);
+    } else {
+      if (typeof connection.host !== "string") return fail(`${path}.host must be a string`);
+      if (!Number.isInteger(connection.port)) return fail(`${path}.port must be an integer`);
+    }
   }
   return { ok: true, doc: value2 };
 }
@@ -1352,18 +1358,39 @@ var DEFAULT_PORTS = { postgres: 5432, mysql: 3306, oracle: 1521 };
 
 // src/editor/connection/form-model.ts
 function changeDriver(conn, driver) {
-  const port = conn.port === DEFAULT_PORTS[conn.driver] ? DEFAULT_PORTS[driver] : conn.port;
-  return { ...conn, driver, port };
+  if (driver === "sqlite") {
+    const changed2 = { ...conn, driver, file: conn.file ?? "" };
+    delete changed2.host;
+    delete changed2.port;
+    delete changed2.database;
+    delete changed2.connectString;
+    delete changed2.oracle;
+    delete changed2.tls;
+    delete changed2.ssh;
+    return changed2;
+  }
+  const previousPort = DEFAULT_PORTS[conn.driver];
+  const nextPort = DEFAULT_PORTS[driver];
+  const changed = { ...conn, driver, host: conn.host ?? "localhost", port: conn.port ?? nextPort };
+  delete changed.file;
+  if (previousPort !== void 0 && conn.port === previousPort) changed.port = nextPort;
+  if (driver === "postgres" && !changed.database) changed.database = "postgres";
+  if (driver === "oracle" && !changed.database) changed.database = void 0;
+  return changed;
 }
 function validateConnection(conn) {
   const errors = {};
   if (!conn.name.trim()) errors.name = "Name is required";
-  if (!conn.host.trim() && !conn.connectString?.trim()) errors.host = "Host is required";
-  if (!Number.isInteger(conn.port) || conn.port < 1 || conn.port > 65535) errors.port = "Port must be an integer from 1 to 65535";
-  if (conn.driver === "postgres" && !conn.database?.trim()) errors.database = "Database is required";
-  if (conn.driver === "oracle" && !conn.database?.trim() && !conn.connectString?.trim()) errors.database = "Service name is required";
-  if (conn.ssh && !conn.ssh.host.trim()) errors.sshHost = "SSH host is required";
-  if (conn.ssh && (!Number.isInteger(conn.ssh.port) || conn.ssh.port < 1 || conn.ssh.port > 65535)) errors.sshPort = "SSH port must be an integer from 1 to 65535";
+  if (conn.driver === "sqlite") {
+    if (!conn.file?.trim()) errors.database = "Database file is required";
+  } else {
+    if (!conn.host?.trim() && !conn.connectString?.trim()) errors.host = "Host is required";
+    if (!Number.isInteger(conn.port) || conn.port < 1 || conn.port > 65535) errors.port = "Port must be an integer from 1 to 65535";
+    if (conn.driver === "postgres" && !conn.database?.trim()) errors.database = "Database is required";
+    if (conn.driver === "oracle" && !conn.database?.trim() && !conn.connectString?.trim()) errors.database = "Service name is required";
+    if (conn.ssh && !conn.ssh.host.trim()) errors.sshHost = "SSH host is required";
+    if (conn.ssh && (!Number.isInteger(conn.ssh.port) || conn.ssh.port < 1 || conn.ssh.port > 65535)) errors.sshPort = "SSH port must be an integer from 1 to 65535";
+  }
   return errors;
 }
 
@@ -1401,7 +1428,8 @@ function SchemaFilter(props) {
 var drivers = [
   { id: "postgres", label: "PostgreSQL" },
   { id: "mysql", label: "MySQL" },
-  { id: "oracle", label: "Oracle" }
+  { id: "oracle", label: "Oracle" },
+  { id: "sqlite", label: "SQLite" }
 ];
 var colors = ["red", "orange", "yellow", "green", "blue", "purple"];
 function ConnectionForm(props) {
@@ -1423,6 +1451,17 @@ function ConnectionForm(props) {
   const errors = validateConnection(conn);
   const disabled = readOnlyDoc.value;
   A2(() => {
+    if (conn.driver === "sqlite") {
+      setLocal({});
+      setPassword("");
+      setClearPassword(false);
+      setSshPassword("");
+      setKeyPassphrase("");
+      setHasPassword(false);
+      setHasSshPassword(false);
+      setHasSshPassphrase(false);
+      return;
+    }
     let alive = true;
     void services2.request("conn.getLocal", { connId: conn.id }).then((result) => {
       if (!alive) return;
@@ -1435,9 +1474,12 @@ function ConnectionForm(props) {
     return () => {
       alive = false;
     };
-  }, [conn.id]);
+  }, [conn.id, conn.driver]);
   function updateShared(patch) {
     updateDoc((draft) => ({ ...draft, connections: draft.connections.map((item) => item.id === conn.id ? { ...item, ...patch } : item) }));
+  }
+  function replaceConnection(next) {
+    updateDoc((draft) => ({ ...draft, connections: draft.connections.map((item) => item.id === conn.id ? next : item) }));
   }
   function updateLocal(patch) {
     setLocal((current) => ({ ...current, ...patch }));
@@ -1470,7 +1512,7 @@ function ConnectionForm(props) {
     setBusy(true);
     setTestResult(null);
     try {
-      if (password) await services2.request("conn.setSessionPassword", { connId: conn.id, password, save: protection === "os-keyring" });
+      if (conn.driver !== "sqlite" && password) await services2.request("conn.setSessionPassword", { connId: conn.id, password, save: protection === "os-keyring" });
       const result = await services2.withPassword(conn, () => services2.request("conn.test", { conn }));
       setTestResult(`${result.serverVersion} \xB7 ${result.latencyMs} ms`);
       const schemaResult = await services2.withPassword(conn, () => services2.request("meta.schemas", { conn }));
@@ -1507,22 +1549,28 @@ function ConnectionForm(props) {
           ] }),
           /* @__PURE__ */ a4("label", { children: [
             "Driver",
-            /* @__PURE__ */ a4("select", { value: conn.driver, disabled, onChange: (event) => updateShared(changeDriver(conn, value(event))), children: drivers.map((driver) => /* @__PURE__ */ a4("option", { value: driver.id, children: driver.label }, driver.id)) })
+            /* @__PURE__ */ a4("select", { value: conn.driver, disabled, onChange: (event) => replaceConnection(changeDriver(conn, value(event))), children: drivers.map((driver) => /* @__PURE__ */ a4("option", { value: driver.id, children: driver.label }, driver.id)) })
           ] }),
-          /* @__PURE__ */ a4("label", { children: [
-            "Host",
-            /* @__PURE__ */ a4("input", { value: conn.host, disabled, onInput: (event) => updateShared({ host: value(event) }) }),
-            errors.host && /* @__PURE__ */ a4("small", { class: "field-error", children: errors.host })
-          ] }),
-          /* @__PURE__ */ a4("label", { children: [
-            "Port",
-            /* @__PURE__ */ a4("input", { type: "number", min: "1", max: "65535", value: conn.port, disabled, onInput: (event) => updateShared({ port: Number(value(event)) }) }),
-            errors.port && /* @__PURE__ */ a4("small", { class: "field-error", children: errors.port })
-          ] }),
-          /* @__PURE__ */ a4("label", { children: [
-            conn.driver === "oracle" ? "Service name" : "Database",
-            /* @__PURE__ */ a4("input", { value: conn.database ?? "", disabled, onInput: (event) => updateShared({ database: value(event) || void 0 }) }),
+          conn.driver === "sqlite" ? /* @__PURE__ */ a4("label", { children: [
+            "Database file",
+            /* @__PURE__ */ a4("input", { value: conn.file ?? "", disabled, placeholder: "./data.sqlite or :memory:", onInput: (event) => updateShared({ file: value(event) }) }),
             errors.database && /* @__PURE__ */ a4("small", { class: "field-error", children: errors.database })
+          ] }) : /* @__PURE__ */ a4($, { children: [
+            /* @__PURE__ */ a4("label", { children: [
+              "Host",
+              /* @__PURE__ */ a4("input", { value: conn.host ?? "", disabled, onInput: (event) => updateShared({ host: value(event) }) }),
+              errors.host && /* @__PURE__ */ a4("small", { class: "field-error", children: errors.host })
+            ] }),
+            /* @__PURE__ */ a4("label", { children: [
+              "Port",
+              /* @__PURE__ */ a4("input", { type: "number", min: "1", max: "65535", value: conn.port ?? "", disabled, onInput: (event) => updateShared({ port: Number(value(event)) }) }),
+              errors.port && /* @__PURE__ */ a4("small", { class: "field-error", children: errors.port })
+            ] }),
+            /* @__PURE__ */ a4("label", { children: [
+              conn.driver === "oracle" ? "Service name" : "Database",
+              /* @__PURE__ */ a4("input", { value: conn.database ?? "", disabled, onInput: (event) => updateShared({ database: value(event) || void 0 }) }),
+              errors.database && /* @__PURE__ */ a4("small", { class: "field-error", children: errors.database })
+            ] })
           ] }),
           conn.driver === "oracle" && /* @__PURE__ */ a4($, { children: [
             /* @__PURE__ */ a4("label", { children: [
@@ -1545,15 +1593,17 @@ function ConnectionForm(props) {
             /* @__PURE__ */ a4("input", { type: "checkbox", checked: Boolean(conn.readOnly), disabled, onChange: (event) => updateShared({ readOnly: checked(event) }) }),
             " Read only"
           ] }),
-          /* @__PURE__ */ a4("label", { children: [
-            "TLS mode",
-            /* @__PURE__ */ a4("select", { value: conn.tls?.mode ?? "disable", disabled, onChange: (event) => updateShared({ tls: { mode: value(event) } }), children: ["disable", "require", "verify-ca", "verify-full"].map((mode) => /* @__PURE__ */ a4("option", { children: mode }, mode)) })
+          conn.driver !== "sqlite" && /* @__PURE__ */ a4($, { children: [
+            /* @__PURE__ */ a4("label", { children: [
+              "TLS mode",
+              /* @__PURE__ */ a4("select", { value: conn.tls?.mode ?? "disable", disabled, onChange: (event) => updateShared({ tls: { mode: value(event) } }), children: ["disable", "require", "verify-ca", "verify-full"].map((mode) => /* @__PURE__ */ a4("option", { children: mode }, mode)) })
+            ] }),
+            /* @__PURE__ */ a4("label", { class: "check-label", children: [
+              /* @__PURE__ */ a4("input", { type: "checkbox", checked: conn.ssh !== void 0, disabled, onChange: (event) => updateShared({ ssh: checked(event) ? { host: "", port: 22 } : void 0 }) }),
+              " Use SSH tunnel"
+            ] })
           ] }),
-          /* @__PURE__ */ a4("label", { class: "check-label", children: [
-            /* @__PURE__ */ a4("input", { type: "checkbox", checked: conn.ssh !== void 0, disabled, onChange: (event) => updateShared({ ssh: checked(event) ? { host: "", port: 22 } : void 0 }) }),
-            " Use SSH tunnel"
-          ] }),
-          conn.ssh && /* @__PURE__ */ a4($, { children: [
+          conn.driver !== "sqlite" && conn.ssh && /* @__PURE__ */ a4($, { children: [
             /* @__PURE__ */ a4("label", { children: [
               "SSH host",
               /* @__PURE__ */ a4("input", { value: conn.ssh.host, disabled, onInput: (event) => updateShared({ ssh: { ...conn.ssh, host: value(event) } }) }),
@@ -1567,7 +1617,11 @@ function ConnectionForm(props) {
           ] })
         ] })
       ] }),
-      /* @__PURE__ */ a4("section", { class: "form-section", "aria-labelledby": "personal-settings-title", children: [
+      conn.driver === "sqlite" && /* @__PURE__ */ a4("div", { class: "form-actions", children: [
+        /* @__PURE__ */ a4("button", { class: "primary", type: "button", disabled: busy || Object.keys(errors).length > 0, onClick: () => void testConnection(), children: busy ? "Testing\u2026" : "Test connection" }),
+        /* @__PURE__ */ a4("span", { class: "test-result", role: "status", children: testResult })
+      ] }),
+      conn.driver !== "sqlite" && /* @__PURE__ */ a4("section", { class: "form-section", "aria-labelledby": "personal-settings-title", children: [
         /* @__PURE__ */ a4("h2", { id: "personal-settings-title", children: "Personal \u2014 only on this machine" }),
         /* @__PURE__ */ a4("div", { class: "form-grid", children: [
           /* @__PURE__ */ a4("label", { children: [
@@ -1878,7 +1932,7 @@ function toggleInspector(state, tabId) {
   if (!tabId) return { ...state };
   return { ...state, [tabId]: !isInspectorOpen(state, tabId) };
 }
-var driverLabels = { postgres: "PostgreSQL", mysql: "MySQL", oracle: "Oracle" };
+var driverLabels = { postgres: "PostgreSQL", mysql: "MySQL", oracle: "Oracle", sqlite: "SQLite" };
 function statusBarContent(input) {
   const connection = input.connectionName ? [input.connectionName, input.driver ? driverLabels[input.driver] : null, input.serverVersion].filter(Boolean).join(" \xB7 ") : null;
   const resultParts = [];
@@ -2422,6 +2476,10 @@ function quotedEnd(sql2, start, backslash) {
   }
   return sql2.length;
 }
+function bracketedEnd(sql2, start) {
+  const end = sql2.indexOf("]", start + 1);
+  return end < 0 ? sql2.length : end + 1;
+}
 function lineEnd(sql2, start) {
   let i5 = start;
   while (i5 < sql2.length && sql2[i5] !== "\r" && sql2[i5] !== "\n") i5++;
@@ -2453,18 +2511,20 @@ function scanToken(sql2, start, dialect2, delimiter) {
   const char = sql2[start];
   const mysql = dialect2 === "mysql";
   const pg = dialect2 === "postgres";
+  const sqlite = dialect2 === "sqlite";
   if (isSpace(char)) {
     let end = start + 1;
     while (isSpace(sql2[end])) end++;
     return { kind: "space", end };
   }
-  if (char === "-" && sql2[start + 1] === "-" && (!mysql || start + 2 === sql2.length || isSpace(sql2[start + 2])) || mysql && char === "#") {
+  if (char === "-" && sql2[start + 1] === "-" && (!mysql || sqlite || start + 2 === sql2.length || isSpace(sql2[start + 2])) || mysql && char === "#") {
     return { kind: "comment", end: lineEnd(sql2, start) };
   }
   if (char === "/" && sql2[start + 1] === "*") {
     return { kind: "comment", end: blockCommentEnd(sql2, start, pg) };
   }
-  if (char === "'" || char === '"' || mysql && char === "`") {
+  if (sqlite && char === "[") return { kind: "quoted", end: bracketedEnd(sql2, start) };
+  if (char === "'" || char === '"' || (mysql || sqlite) && char === "`") {
     return { kind: "quoted", end: quotedEnd(sql2, start, mysql && char !== "`") };
   }
   if (pg && (char === "e" || char === "E") && sql2[start + 1] === "'") {
@@ -2654,6 +2714,36 @@ function classifyTokens(tokens2, dialect2) {
   if (first === void 0) return "unknown";
   if (first === "WITH") {
     return tokens2.some((token) => dml.has(token)) ? "write" : "read";
+  }
+  if (first === "PRAGMA" && dialect2 === "sqlite") {
+    if (tokens2.includes("=")) return "write";
+    const pragma = tokens2[1];
+    const readWithoutArgument = /* @__PURE__ */ new Set([
+      "DATABASE_LIST",
+      "COMPILE_OPTIONS",
+      "PAGE_COUNT",
+      "PAGE_SIZE",
+      "FREELIST_COUNT",
+      "ENCODING",
+      "FOREIGN_KEYS",
+      "QUERY_ONLY",
+      "USER_VERSION",
+      "SCHEMA_VERSION",
+      "APPLICATION_ID",
+      "JOURNAL_MODE"
+    ]);
+    const readWithArgument = /* @__PURE__ */ new Set([
+      "TABLE_INFO",
+      "TABLE_XINFO",
+      "INDEX_LIST",
+      "INDEX_INFO",
+      "INDEX_XINFO",
+      "FOREIGN_KEY_LIST",
+      "INTEGRITY_CHECK",
+      "QUICK_CHECK"
+    ]);
+    if (tokens2[2] === "(") return readWithArgument.has(pragma ?? "") ? "read" : "unknown";
+    return readWithoutArgument.has(pragma ?? "") ? "read" : "unknown";
   }
   if (first === "RESET") return dialect2 === "mysql" ? "write" : "session";
   if (first === "EXPLAIN") {
@@ -24598,7 +24688,7 @@ function SqlEditor(props) {
   return null;
 }
 function languageExtension(dialect2, schema, completion) {
-  const cmDialect = dialect2 === "mysql" ? MySQL : dialect2 === "oracle" ? PLSQL : PostgreSQL;
+  const cmDialect = dialect2 === "mysql" ? MySQL : dialect2 === "oracle" ? PLSQL : dialect2 === "sqlite" ? SQLite : PostgreSQL;
   return sql({
     dialect: cmDialect,
     schema: completion,
@@ -26656,7 +26746,7 @@ function connectionClass(conn) {
 }
 function driverLabel(conn) {
   if (!conn) return "No connection";
-  return conn.driver === "postgres" ? "PostgreSQL" : conn.driver === "mysql" ? "MySQL" : "Oracle";
+  return conn.driver === "postgres" ? "PostgreSQL" : conn.driver === "mysql" ? "MySQL" : conn.driver === "oracle" ? "Oracle" : "SQLite";
 }
 function activeTab() {
   return tabs.value.find((tab) => tab.id === activeTabId.value);
