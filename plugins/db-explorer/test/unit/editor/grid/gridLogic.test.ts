@@ -55,6 +55,64 @@ test('page cache invalidates loaded pages when its source object changes', async
   assert.deepEqual(nextCalls, [0])
 })
 
+test('page cache fills short result pages using the filtered total', async () => {
+  const rows: Cell[][] = Array.from({ length: 6 }, (_, index) => [index])
+  const calls: Array<[number, number]> = []
+  const resultSource: GridSource = {
+    columns: [{ name: 'id', type: 'integer' }],
+    async load(offset, limit) {
+      calls.push([offset, limit])
+      return { rows: rows.slice(offset, offset + Math.min(limit, 2)), total: rows.length, hasMore: false }
+    },
+    async cell() { return { value: null, kind: 'text' } }
+  }
+  const cache = new PageCache(resultSource, 4)
+
+  const firstPage = await cache.getPage(0)
+  const secondPage = await cache.getPage(1)
+
+  assert.deepEqual(firstPage.rows, rows.slice(0, 4))
+  assert.equal(firstPage.hasMore, true)
+  assert.deepEqual(secondPage.rows, rows.slice(4))
+  assert.equal(secondPage.hasMore, false)
+  assert.deepEqual(calls, [[0, 4], [2, 2], [4, 4]])
+})
+
+test('page cache fills short table pages when the source reports more rows', async () => {
+  const rows: Cell[][] = Array.from({ length: 6 }, (_, index) => [index])
+  const calls: Array<[number, number]> = []
+  const tableSource: GridSource = {
+    columns: [{ name: 'id', type: 'integer' }],
+    async load(offset, limit) {
+      calls.push([offset, limit])
+      const pageRows = rows.slice(offset, offset + Math.min(limit, 2))
+      return { rows: pageRows, total: null, hasMore: offset + pageRows.length < rows.length }
+    },
+    async cell() { return { value: null, kind: 'text' } }
+  }
+  const cache = new PageCache(tableSource, 4)
+
+  const firstPage = await cache.getPage(0)
+  const secondPage = await cache.getPage(1)
+
+  assert.deepEqual(firstPage.rows, rows.slice(0, 4))
+  assert.equal(firstPage.hasMore, true)
+  assert.deepEqual(secondPage.rows, rows.slice(4))
+  assert.equal(secondPage.hasMore, false)
+  assert.deepEqual(calls, [[0, 4], [2, 2], [4, 4]])
+})
+
+test('page cache rejects an empty page that claims more rows exist', async () => {
+  const emptySource: GridSource = {
+    columns: [],
+    async load() { return { rows: [], total: 3, hasMore: true } },
+    async cell() { return { value: null, kind: 'text' } }
+  }
+  const cache = new PageCache(emptySource, 4)
+
+  await assert.rejects(cache.getPage(0), /returned no rows while more rows are available/)
+})
+
 test('selection model supports rectangles, row ranges, and all loaded rows', () => {
   const cellSelection = selectCell(selectCell(createSelection(), 1, 1), 3, 2, true)
   assert.deepEqual(selectedCells(cellSelection, 5, 4), [
