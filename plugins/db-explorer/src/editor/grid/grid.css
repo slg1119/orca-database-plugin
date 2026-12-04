@@ -94,9 +94,7 @@
 }
 
 .dbx-grid-row-count,
-.dbx-table-count,
-.dbx-result-row-count,
-.dbx-result-truncated {
+.dbx-table-count {
   flex: 0 0 auto;
   margin-left: auto;
   color: var(--dbx-muted);
@@ -273,6 +271,10 @@
 
 .dbx-grid-table tbody tr:nth-child(even) td:not(.dbx-grid-gutter) {
   background: var(--dbx-zebra);
+}
+
+.dbx-grid-table tbody .dbx-grid-cell {
+  user-select: none;
 }
 
 .dbx-grid-table tbody tr:hover td {

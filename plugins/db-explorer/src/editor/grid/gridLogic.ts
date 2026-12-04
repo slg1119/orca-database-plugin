@@ -268,6 +268,7 @@ function decimalText(integer: bigint, scale: number): string {
 export type SelectionAggregate = {
   count: number
   numericCount: number
+  scale?: number
   sum?: string
   average?: string
   min?: string
@@ -322,6 +323,7 @@ function calculateAggregate(
   const result: SelectionAggregate = {
     count: cellCount,
     numericCount,
+    ...(numericCount ? { scale } : {}),
     ...(availableRows ? { loadedCount, partial: loadedCount < cellCount } : {})
   }
   if (!numericCount || min === null || max === null) return result
