@@ -24,6 +24,14 @@ export type TreeAction =
   | { type: 'failed'; id: string; error: string }
   | { type: 'refresh'; id: string }
 
+export function childTreeLevel(parentLevel: number): number {
+  return parentLevel + 1
+}
+
+export function treeIndentPx(level: number): number {
+  return 6 + (level - 1) * 14
+}
+
 export function buildTree(connections: readonly ConnectionRoot[]): TreeNode[] {
   return connections.map(({ id, conn }) => ({
     id,
