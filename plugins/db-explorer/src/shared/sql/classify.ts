@@ -4,7 +4,7 @@ import type { Dialect } from './scanner.ts'
 export type StatementKind = 'read' | 'session' | 'transaction' | 'write' | 'ddl' | 'unknown'
 
 const reads = new Set(['SELECT', 'SHOW', 'DESCRIBE', 'DESC', 'VALUES', 'TABLE'])
-const sessions = new Set(['SET', 'USE', 'RESET'])
+const sessions = new Set(['SET', 'USE'])
 const transactions = new Set(['BEGIN', 'COMMIT', 'ROLLBACK', 'SAVEPOINT', 'RELEASE'])
 const dml = new Set(['INSERT', 'UPDATE', 'DELETE', 'MERGE'])
 const writes = new Set([...dml, 'REPLACE', 'CALL', 'EXEC', 'EXECUTE', 'DO', 'COPY', 'LOAD'])
@@ -87,6 +87,7 @@ function classifyTokens(tokens: string[], dialect: Dialect): StatementKind {
   if (first === 'WITH') {
     return tokens.some((token) => dml.has(token)) ? 'write' : 'read'
   }
+  if (first === 'RESET') return dialect === 'mysql' ? 'write' : 'session'
   if (first === 'EXPLAIN') return classifyExplain(tokens, dialect)
   if (first === 'SELECT') {
     if (containsPair(tokens, 'FOR', 'UPDATE')) return 'write'
@@ -131,6 +132,10 @@ function setsOff(tokens: string[], index: number, allowTo: boolean): boolean {
 }
 
 function postgresUnlocks(tokens: string[]): boolean {
+  if (tokens[0] === 'RESET') {
+    if (['ALL', 'ROLE', 'DEFAULT_TRANSACTION_READ_ONLY', '"DEFAULT_TRANSACTION_READ_ONLY"'].includes(tokens[1] ?? '')) return true
+    if (startsWith(tokens, 'RESET', 'SESSION', 'AUTHORIZATION')) return true
+  }
   if (tokens[0] === 'SET') {
     const index = ['SESSION', 'LOCAL'].includes(tokens[1] ?? '') ? 2 : 1
     if (['DEFAULT_TRANSACTION_READ_ONLY', '"DEFAULT_TRANSACTION_READ_ONLY"'].includes(tokens[index] ?? '')) {
