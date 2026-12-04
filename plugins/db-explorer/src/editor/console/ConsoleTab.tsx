@@ -8,6 +8,7 @@ import { classify, type Dialect } from '../../shared/sql/index.ts'
 import type { EditorServices } from '../services.ts'
 import { createConsolePersistence, restoreConsole, type ConsoleRecord, type ConsoleStorage } from './persistence.ts'
 import { SqlEditor } from './SqlEditor.tsx'
+import { formatRowCount } from '../row-count.ts'
 import {
   appendHistory,
   mapErrorPosition,
@@ -535,8 +536,8 @@ function OutputLine({ statement, at }: { statement: StatementResult; at: number 
   const outcome = statement.outcome
   let message = 'running'
   let isError = false
-  if (outcome?.kind === 'rows') message = `${outcome.rowCount.toLocaleString()} rows${outcome.truncated ? ' (truncated)' : ''}`
-  else if (outcome?.kind === 'update') message = `${outcome.affected.toLocaleString()} rows affected`
+  if (outcome?.kind === 'rows') message = `${formatRowCount(outcome.rowCount)}${outcome.truncated ? ' (truncated)' : ''}`
+  else if (outcome?.kind === 'update') message = formatRowCount(outcome.affected, 'affected')
   else if (outcome?.kind === 'ok') message = 'ok'
   else if (outcome?.kind === 'skipped') message = 'skipped'
   else if (outcome?.kind === 'error') { message = `${outcome.code}: ${outcome.message}`; isError = true }
