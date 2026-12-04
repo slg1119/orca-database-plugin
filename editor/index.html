@@ -17,7 +17,7 @@
   color: var(--dbx-fg);
   background: var(--dbx-bg);
   border-top: 3px solid var(--dbx-accent);
-  font: 13px/1.45 system-ui, sans-serif;
+  font: 13px/1.45 var(--dbx-font-sans);
 }
 .dbx-console *,
 .dbx-console *::before,
@@ -33,17 +33,22 @@
 .dbx-console button,
 .dbx-console select,
 .dbx-console input {
-  border: 1px solid var(--dbx-line);
-  border-radius: 5px;
-  background: var(--dbx-bg);
+  border: 1px solid var(--dbx-input);
+  border-radius: var(--dbx-radius);
+  background: var(--dbx-surface);
+  color: var(--dbx-surface-fg);
 }
 .dbx-console button {
   min-height: 29px;
   padding: 4px 9px;
+  border-color: var(--dbx-line);
+  background: var(--dbx-secondary);
+  color: var(--dbx-secondary-fg);
   cursor: pointer;
 }
 .dbx-console button:hover:not(:disabled) {
   background: var(--dbx-surface-soft);
+  color: var(--dbx-surface-soft-fg);
 }
 .dbx-console button:disabled {
   cursor: default;
@@ -77,7 +82,7 @@
 .dbx-console-actions > button:first-child:disabled {
   color: var(--dbx-muted);
   border-color: var(--dbx-line);
-  background: var(--dbx-surface-soft);
+  background: var(--dbx-muted-bg);
   cursor: not-allowed;
   opacity: 1;
 }
@@ -150,7 +155,7 @@
   background: var(--dbx-accent);
 }
 .dbx-console-splitter:focus-visible {
-  outline: 2px solid var(--dbx-accent);
+  outline: 2px solid var(--dbx-ring);
   outline-offset: -2px;
 }
 .dbx-editor-host,
@@ -261,7 +266,8 @@
   width: min(420px, 90%);
   padding: 10px;
   border-left: 1px solid var(--dbx-line);
-  background: var(--dbx-surface);
+  background: var(--dbx-popover);
+  color: var(--dbx-popover-fg);
   box-shadow: -8px 0 24px rgb(0 0 0 / 12%);
 }
 .dbx-history-header {
@@ -274,6 +280,9 @@
   min-width: 28px;
   padding: 0;
   font-size: 18px;
+}
+.dbx-history-panel button {
+  color: inherit;
 }
 .dbx-history-panel input {
   width: 100%;
@@ -345,7 +354,7 @@
   height: 100%;
   color: var(--dbx-fg);
   background: var(--dbx-bg);
-  font: 13px/1.35 system-ui, sans-serif;
+  font: 13px/1.35 var(--dbx-font-sans);
 }
 .dbx-grid *,
 .dbx-table-tab * {
@@ -363,13 +372,15 @@
   min-height: 27px;
   padding: 3px 8px;
   border: 1px solid var(--dbx-line);
-  border-radius: 5px;
-  background: var(--dbx-surface);
+  border-radius: var(--dbx-radius);
+  background: var(--dbx-secondary);
+  color: var(--dbx-secondary-fg);
   cursor: pointer;
 }
 .dbx-grid button:hover,
 .dbx-table-tab button:hover {
   background: var(--dbx-surface-soft);
+  color: var(--dbx-surface-soft-fg);
 }
 .dbx-grid button:disabled,
 .dbx-table-tab button:disabled {
@@ -387,6 +398,7 @@
   padding: 5px 8px;
   border-bottom: 1px solid var(--dbx-line);
   background: var(--dbx-surface);
+  color: var(--dbx-surface-fg);
   overflow: visible;
 }
 .dbx-grid-search,
@@ -405,9 +417,9 @@
   min-width: 80px;
   min-height: 27px;
   padding: 3px 7px;
-  border: 1px solid var(--dbx-line);
-  border-radius: 5px;
-  background: var(--dbx-bg);
+  border: 1px solid var(--dbx-input);
+  border-radius: var(--dbx-radius);
+  background: var(--dbx-surface);
 }
 .dbx-grid-search input {
   width: 180px;
@@ -437,8 +449,9 @@
   min-height: 27px;
   padding: 4px 8px;
   border: 1px solid var(--dbx-line);
-  border-radius: 5px;
+  border-radius: var(--dbx-radius);
   background: var(--dbx-surface);
+  color: var(--dbx-secondary-fg);
   cursor: pointer;
   list-style-position: inside;
   white-space: nowrap;
@@ -453,14 +466,16 @@
   min-width: 140px;
   padding: 4px;
   border: 1px solid var(--dbx-line);
-  border-radius: 7px;
-  background: var(--dbx-bg);
+  border-radius: var(--dbx-radius);
+  background: var(--dbx-popover);
+  color: var(--dbx-popover-fg);
   box-shadow: 0 5px 18px rgb(0 0 0 / 18%);
 }
 .dbx-export-options button {
   border: 0;
   border-radius: 3px;
   background: transparent;
+  color: inherit;
   text-align: left;
 }
 .dbx-grid-body-row {
@@ -501,6 +516,7 @@
   height: 32px;
   padding: 0;
   background: var(--dbx-surface);
+  color: var(--dbx-surface-fg);
   text-align: left;
 }
 .dbx-grid-table thead .dbx-grid-filter-row th {
@@ -570,6 +586,9 @@
   background: var(--dbx-bg);
   font-size: 11px !important;
 }
+.dbx-grid-table tbody tr:nth-child(even) td:not(.dbx-grid-gutter) {
+  background: var(--dbx-zebra);
+}
 .dbx-grid-table tbody tr:hover td {
   background: var(--dbx-surface-soft);
 }
@@ -584,7 +603,7 @@
   background: var(--dbx-selection) !important;
 }
 .dbx-grid-cell.is-null {
-  color: var(--dbx-muted);
+  color: var(--dbx-null);
   font-style: italic;
 }
 .dbx-grid-cell.is-number {
@@ -645,7 +664,8 @@
   padding: 8px;
   border: 1px solid var(--dbx-line);
   border-radius: 5px;
-  background: var(--dbx-bg);
+  background: var(--dbx-surface);
+  color: var(--dbx-surface-fg);
   font: 12px/1.45 var(--dbx-mono);
   overflow: auto;
   white-space: pre-wrap;
@@ -696,13 +716,15 @@
   min-width: 190px;
   padding: 4px;
   border: 1px solid var(--dbx-line);
-  border-radius: 7px;
-  background: var(--dbx-bg);
+  border-radius: var(--dbx-radius);
+  background: var(--dbx-popover);
+  color: var(--dbx-popover-fg);
   box-shadow: 0 5px 18px rgb(0 0 0 / 18%);
 }
 .dbx-grid-context-menu button {
   border: 0;
   background: transparent;
+  color: inherit;
   text-align: left;
 }
 @media (max-width: 700px) {
@@ -722,37 +744,38 @@
 /* src/editor/styles.css */
 :root {
   color-scheme: light;
-  font-family:
-    Inter,
-    ui-sans-serif,
-    system-ui,
-    -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    sans-serif;
+  font-family: var(--dbx-font-sans);
   font-size: 13px;
   --dbx-bg: var(--orca-background, #fff);
   --dbx-fg: var(--orca-foreground, #20242c);
-  --dbx-surface: color-mix(in srgb, var(--dbx-bg) 96%, var(--dbx-fg));
-  --dbx-surface-soft: color-mix(in srgb, var(--dbx-bg) 90%, var(--dbx-fg));
-  --dbx-line: color-mix(in srgb, var(--dbx-bg) 78%, var(--dbx-fg));
-  --dbx-muted: color-mix(in srgb, var(--dbx-fg) 62%, var(--dbx-bg));
-  --dbx-accent: color-mix(in srgb, #4268d5 88%, var(--dbx-bg));
-  --dbx-accent-fg: #fff;
-  --dbx-danger: color-mix(in srgb, #c63636 90%, var(--dbx-bg));
+  --dbx-surface: var(--orca-card, color-mix(in srgb, var(--dbx-bg) 96%, var(--dbx-fg)));
+  --dbx-surface-fg: var(--orca-card-foreground, var(--dbx-fg));
+  --dbx-popover: var(--orca-popover, var(--dbx-surface));
+  --dbx-popover-fg: var(--orca-popover-foreground, var(--dbx-fg));
+  --dbx-secondary: var(--orca-secondary, color-mix(in srgb, var(--dbx-bg) 92%, var(--dbx-fg)));
+  --dbx-secondary-fg: var(--orca-secondary-foreground, var(--dbx-fg));
+  --dbx-muted-bg: var(--orca-muted, var(--dbx-bg));
+  --dbx-muted: var(--orca-muted-foreground, color-mix(in srgb, var(--dbx-fg) 62%, var(--dbx-bg)));
+  --dbx-surface-soft: var(--orca-accent, color-mix(in srgb, var(--dbx-bg) 90%, var(--dbx-fg)));
+  --dbx-surface-soft-fg: var(--orca-accent-foreground, var(--dbx-fg));
+  --dbx-line: var(--orca-border, color-mix(in srgb, var(--dbx-bg) 78%, var(--dbx-fg)));
+  --dbx-accent: var(--orca-primary, color-mix(in srgb, #4268d5 88%, var(--dbx-bg)));
+  --dbx-accent-fg: var(--orca-primary-foreground, #fff);
+  --dbx-danger: var(--orca-destructive, color-mix(in srgb, #c63636 90%, var(--dbx-bg)));
+  --dbx-danger-fg: var(--orca-destructive-foreground, #fff);
   --dbx-danger-soft: color-mix(in srgb, var(--dbx-danger) 12%, var(--dbx-bg));
   --dbx-warning: color-mix(in srgb, #ad6c10 90%, var(--dbx-bg));
   --dbx-warning-fg: color-mix(in srgb, #583800 88%, var(--dbx-bg));
   --dbx-warning-line: color-mix(in srgb, var(--dbx-warning) 42%, var(--dbx-line));
   --dbx-warning-soft: color-mix(in srgb, var(--dbx-warning) 12%, var(--dbx-bg));
-  --dbx-selection: color-mix(in srgb, var(--dbx-accent) 20%, var(--dbx-bg));
-  --dbx-null: var(--dbx-muted);
-  --dbx-mono:
-    ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    Consolas,
-    monospace;
+  --dbx-selection: color-mix(in srgb, var(--dbx-surface-soft) 72%, var(--dbx-bg));
+  --dbx-null: color-mix(in srgb, var(--dbx-muted) 76%, var(--dbx-bg));
+  --dbx-zebra: color-mix(in srgb, var(--dbx-surface-soft) 35%, var(--dbx-surface));
+  --dbx-input: var(--orca-input, var(--dbx-line));
+  --dbx-ring: var(--orca-ring, var(--dbx-accent));
+  --dbx-radius: var(--orca-radius, .625rem);
+  --dbx-font-sans: var(--orca-font-sans, Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  --dbx-mono: var(--orca-font-mono, "SF Mono", SFMono-Regular, ui-monospace, Menlo, Consolas, monospace);
   --dbx-success: color-mix(in srgb, #258755 88%, var(--dbx-bg));
   --dbx-connection-red: #dc4a4a;
   --dbx-connection-orange: #d98224;
@@ -765,15 +788,13 @@
 }
 html.dark {
   color-scheme: dark;
-  --dbx-accent: color-mix(in srgb, #91adff 88%, var(--dbx-bg));
-  --dbx-accent-fg: #171b21;
-  --dbx-danger: color-mix(in srgb, #ff8589 90%, var(--dbx-bg));
   --dbx-danger-soft: color-mix(in srgb, var(--dbx-danger) 18%, var(--dbx-bg));
-  --dbx-warning: color-mix(in srgb, #ffc96b 88%, var(--dbx-bg));
+  --dbx-warning: color-mix(in srgb, #e6b450 88%, var(--dbx-bg));
   --dbx-warning-fg: #ffe2a8;
   --dbx-warning-line: color-mix(in srgb, var(--dbx-warning) 46%, var(--dbx-line));
   --dbx-warning-soft: color-mix(in srgb, var(--dbx-warning) 17%, var(--dbx-bg));
-  --dbx-selection: color-mix(in srgb, var(--dbx-accent) 28%, var(--dbx-bg));
+  --dbx-selection: color-mix(in srgb, var(--dbx-surface-soft) 82%, var(--dbx-bg));
+  --dbx-zebra: color-mix(in srgb, var(--dbx-surface-soft) 42%, var(--dbx-surface));
   --dbx-success: color-mix(in srgb, #6bd6a1 88%, var(--dbx-bg));
 }
 * {
@@ -799,13 +820,15 @@ select {
 button {
   min-height: 30px;
   border: 1px solid var(--dbx-line);
-  border-radius: 6px;
-  background: var(--dbx-surface);
+  border-radius: var(--dbx-radius);
+  background: var(--dbx-secondary);
+  color: var(--dbx-secondary-fg);
   padding: 5px 10px;
   cursor: pointer;
 }
 button:hover:not(:disabled) {
   background: var(--dbx-surface-soft);
+  color: var(--dbx-surface-soft-fg);
 }
 button:disabled {
   cursor: not-allowed;
@@ -821,23 +844,24 @@ button.primary:hover:not(:disabled) {
 }
 button.danger {
   background: var(--dbx-danger);
-  color: var(--dbx-accent-fg);
+  color: var(--dbx-danger-fg);
   border-color: var(--dbx-danger);
 }
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,
 [role=treeitem]:focus-visible {
-  outline: 2px solid var(--dbx-accent);
+  outline: 2px solid var(--dbx-ring);
   outline-offset: 2px;
 }
 input,
 select {
   width: 100%;
   min-height: 32px;
-  border: 1px solid var(--dbx-line);
-  border-radius: 5px;
+  border: 1px solid var(--dbx-input);
+  border-radius: var(--dbx-radius);
   background: var(--dbx-surface);
+  color: var(--dbx-surface-fg);
   padding: 6px 8px;
 }
 input[type=checkbox] {
@@ -862,6 +886,7 @@ input[type=checkbox] {
   padding: 0 18px;
   border-bottom: 1px solid var(--dbx-line);
   background: var(--dbx-surface);
+  color: var(--dbx-surface-fg);
 }
 .brand-mark {
   width: 30px;
@@ -887,7 +912,7 @@ input[type=checkbox] {
 .readonly-banner {
   margin-left: auto;
   border-radius: 5px;
-  background: var(--dbx-surface-soft);
+  background: var(--dbx-muted-bg);
   padding: 5px 9px;
   color: var(--dbx-muted);
   font-size: 11px;
@@ -980,11 +1005,7 @@ input[type=checkbox] {
 }
 .tree-label.detail {
   color: var(--dbx-muted);
-  font-family:
-    ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    monospace;
+  font-family: var(--dbx-mono);
   font-size: 11px;
 }
 .driver-label {
@@ -1085,13 +1106,15 @@ input[type=checkbox] {
   flex-direction: column;
   padding: 5px;
   border: 1px solid var(--dbx-line);
-  border-radius: 8px;
-  background: var(--dbx-surface);
+  border-radius: var(--dbx-radius);
+  background: var(--dbx-popover);
+  color: var(--dbx-popover-fg);
   box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
 }
 .context-menu button {
   min-height: 30px;
   border: 0;
+  color: inherit;
   text-align: left;
 }
 .editor-workspace {
@@ -1144,7 +1167,7 @@ input[type=checkbox] {
 }
 .tab-kind {
   color: var(--dbx-muted);
-  font-family: ui-monospace, monospace;
+  font-family: var(--dbx-mono);
   font-size: 11px;
 }
 .tab-close {
@@ -1396,11 +1419,7 @@ input[type=checkbox] {
   margin: 0;
   padding: 22px 0;
   overflow: auto;
-  font:
-    12px/1.6 ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    monospace;
+  font: 12px/1.6 var(--dbx-mono);
   white-space: pre;
   tab-size: 2;
 }
@@ -1475,7 +1494,7 @@ input[type=checkbox] {
   place-items: center;
   border-radius: 50%;
   background: var(--dbx-danger);
-  color: var(--dbx-accent-fg);
+  color: var(--dbx-danger-fg);
   font-weight: 700;
 }
 .modal-backdrop {
@@ -1491,8 +1510,9 @@ input[type=checkbox] {
   width: min(440px, 100%);
   padding: 22px;
   border: 1px solid var(--dbx-line);
-  border-radius: 12px;
+  border-radius: var(--dbx-radius);
   background: var(--dbx-surface);
+  color: var(--dbx-surface-fg);
   box-shadow: 0 18px 55px rgb(0 0 0 / 18%);
 }
 .modal h2 {
@@ -1555,6 +1575,6 @@ input[type=checkbox] {
 </head>
 <body>
 <div id="root"></div>
-<script type="module" src="assets/editor-MFNCDWDL.js"></script>
+<script type="module" src="assets/editor-YQQ5KH74.js"></script>
 </body>
 </html>
