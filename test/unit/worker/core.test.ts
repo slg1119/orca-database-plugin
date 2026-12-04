@@ -498,3 +498,15 @@ test('a changed shared connection config closes its existing meta sessions befor
     await finish(mounted)
   }
 })
+
+test('a MongoDB connection given only as a connection string resolves without a host', async () => {
+  const orca = bareWorkerApi()
+  const manager = new SessionManager(orca, { credentials: createCredentials(orca) })
+  const conn = {
+    id: 'c-mongo-uri', name: 'Mongo URI', driver: 'mongodb', host: '', port: 27017,
+    mongodb: { connectionString: 'mongodb://db.example:27017/app' }
+  } as ConnectionConfig
+  const target = await manager.resolveTarget(conn, 'test')
+  assert.equal(target.host, '')
+  await assert.rejects(manager.resolveTarget({ ...conn, mongodb: {} } as ConnectionConfig, 'test'), /incomplete/)
+})

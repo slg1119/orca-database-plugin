@@ -131,7 +131,7 @@ export class SessionManager {
         hasUser: true
       }
     }
-    if (typeof conn.host !== 'string' || !conn.host || typeof conn.port !== 'number' || !Number.isInteger(conn.port)) {
+    if (typeof conn.host !== 'string' || (!conn.host && !uriOnlyMongo) || typeof conn.port !== 'number' || !Number.isInteger(conn.port)) {
       throw appError('invalid', 'Connection settings are incomplete')
     }
     const configuredHost = conn.host
