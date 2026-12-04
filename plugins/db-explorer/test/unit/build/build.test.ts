@@ -90,3 +90,27 @@ test('editor index references a hashed asset, inlines styles and removes stale a
   assert.ok(existsSync(join(root, 'editor', script[1]!)))
   assert.equal(existsSync(join(root, 'editor/assets/stale.js')), false)
 })
+
+test('dev build loads the mock before the editor and production removes dev output', (t) => {
+  const root = copyProject(t)
+  mkdirSync(join(root, 'src/editor/dev'), { recursive: true })
+  const mock = join(root, 'src/editor/dev/mock-orca.ts')
+  writeFileSync(mock, "globalThis.document.title = 'Dev mock'")
+  runBuild(root, '--dev')
+
+  const html = readFileSync(join(root, 'editor/dev.html'), 'utf8')
+  const scripts = Array.from(html.matchAll(/<script type="module" src="([^"]+)"><\/script>/g), (m) => m[1]!)
+  assert.equal(scripts.length, 2)
+  assert.match(scripts[0]!, /^dev-assets\/mock-orca-[A-Z0-9]+\.js$/)
+  assert.match(scripts[1]!, /^assets\/editor-[A-Z0-9]+\.js$/)
+  for (const script of scripts) assert.ok(existsSync(join(root, 'editor', script)))
+
+  runBuild(root)
+  assert.equal(existsSync(join(root, 'editor/dev.html')), false)
+  assert.equal(existsSync(join(root, 'editor/dev-assets')), false)
+
+  rmSync(mock)
+  runBuild(root, '--dev')
+  assert.equal(existsSync(join(root, 'editor/dev.html')), false)
+  assert.equal(existsSync(join(root, 'editor/dev-assets')), false)
+})
