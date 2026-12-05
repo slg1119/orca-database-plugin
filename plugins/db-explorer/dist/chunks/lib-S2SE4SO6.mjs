@@ -7,6 +7,19 @@ import {
   __require
 } from "./chunk-VYXSVFKB.mjs";
 
+// dbx-stub:ssh2-agent-process-stub
+var require_ssh2_agent_process_stub = __commonJS({
+  "dbx-stub:ssh2-agent-process-stub"(exports, module) {
+    var fail = () => {
+      throw new Error("Pageant is not supported by DB Explorer; use an OpenSSH agent (SSH_AUTH_SOCK)");
+    };
+    var childProcess = { spawn: fail };
+    module.exports = new Proxy(childProcess, { get(target, key, receiver) {
+      return key in target ? Reflect.get(target, key, receiver) : fail;
+    } });
+  }
+});
+
 // node_modules/asn1/lib/ber/errors.js
 var require_errors = __commonJS({
   "node_modules/asn1/lib/ber/errors.js"(exports, module) {
@@ -7688,7 +7701,7 @@ var require_agent = __commonJS({
     var { Duplex } = __require("stream");
     var { resolve } = __require("path");
     var { readFile } = __require("fs");
-    var { execFile, spawn } = __require("child_process");
+    var { spawn } = require_ssh2_agent_process_stub();
     var { isParsedKey, parseKey } = require_keyParser();
     var {
       makeBufferParser,
@@ -7898,95 +7911,7 @@ var require_agent = __commonJS({
         }
       };
     })();
-    var CygwinAgent = /* @__PURE__ */ (() => {
-      const RE_CYGWIN_SOCK = /^!<socket >(\d+) s ([A-Z0-9]{8}-[A-Z0-9]{8}-[A-Z0-9]{8}-[A-Z0-9]{8})/;
-      return class CygwinAgent extends OpenSSHAgent {
-        getStream(cb) {
-          cb = once(cb);
-          let socketPath = this.socketPath;
-          let triedCygpath = false;
-          readFile(socketPath, function readCygsocket(err, data) {
-            if (err) {
-              if (triedCygpath)
-                return cb(new Error("Invalid cygwin unix socket path"));
-              execFile("cygpath", ["-w", socketPath], (err2, stdout, stderr) => {
-                if (err2 || stdout.length === 0)
-                  return cb(new Error("Invalid cygwin unix socket path"));
-                triedCygpath = true;
-                socketPath = stdout.toString().replace(/[\r\n]/g, "");
-                readFile(socketPath, readCygsocket);
-              });
-              return;
-            }
-            const m = RE_CYGWIN_SOCK.exec(data.toString("ascii"));
-            if (!m)
-              return cb(new Error("Malformed cygwin unix socket file"));
-            let state;
-            let bc = 0;
-            let isRetrying = false;
-            const inBuf = [];
-            let sock;
-            let credsBuf = Buffer.alloc(12);
-            const port = parseInt(m[1], 10);
-            const secret = m[2].replace(/-/g, "");
-            const secretBuf = Buffer.allocUnsafe(16);
-            for (let i = 0, j = 0; j < 32; ++i, j += 2)
-              secretBuf[i] = parseInt(secret.substring(j, j + 2), 16);
-            for (let i = 0; i < 16; i += 4)
-              writeUInt32LE(secretBuf, readUInt32BE(secretBuf, i), i);
-            tryConnect();
-            function _onconnect() {
-              bc = 0;
-              state = "secret";
-              sock.write(secretBuf);
-            }
-            function _ondata(data2) {
-              bc += data2.length;
-              if (state === "secret") {
-                if (bc === 16) {
-                  bc = 0;
-                  state = "creds";
-                  sock.write(credsBuf);
-                }
-                return;
-              }
-              if (state === "creds") {
-                if (!isRetrying)
-                  inBuf.push(data2);
-                if (bc === 12) {
-                  sock.removeListener("connect", _onconnect);
-                  sock.removeListener("data", _ondata);
-                  sock.removeListener("error", onFail);
-                  sock.removeListener("end", onFail);
-                  sock.removeListener("close", onFail);
-                  if (isRetrying)
-                    return cb(null, sock);
-                  isRetrying = true;
-                  credsBuf = Buffer.concat(inBuf);
-                  writeUInt32LE(credsBuf, process.pid, 0);
-                  sock.on("error", () => {
-                  });
-                  sock.destroy();
-                  tryConnect();
-                }
-              }
-            }
-            function onFail() {
-              cb(new Error("Problem negotiating cygwin unix socket security"));
-            }
-            function tryConnect() {
-              sock = new Socket();
-              sock.on("connect", _onconnect);
-              sock.on("data", _ondata);
-              sock.on("error", onFail);
-              sock.on("end", onFail);
-              sock.on("close", onFail);
-              sock.connect(port);
-            }
-          });
-        }
-      };
-    })();
+    var CygwinAgent = OpenSSHAgent;
     var WINDOWS_PIPE_REGEX = /^[/\\][/\\]\.[/\\]pipe[/\\].+/;
     function createAgent(path) {
       if (process.platform === "win32" && !WINDOWS_PIPE_REGEX.test(path)) {
@@ -12906,7 +12831,7 @@ ${suffix}`;
     var MAX_32BIT_INT = 2 ** 32;
     var MAX_32BIT_BIGINT = (() => {
       try {
-        return new Function("return 2n ** 32n")();
+        return 2n ** 32n;
       } catch {
       }
     })();
