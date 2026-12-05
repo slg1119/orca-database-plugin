@@ -2989,7 +2989,7 @@ async function probe(spec, expectedFingerprint) {
   const config = await connectionConfig(spec, expectedFingerprint, (value) => {
     seenFingerprint = value;
   });
-  const mod = await import("./chunks/lib-OCRBMWTR.mjs");
+  const mod = await import("./chunks/lib-S2SE4SO6.mjs");
   const Client = mod.Client ?? mod.default?.Client;
   if (!Client) throw sshError("connect", new Error("ssh2 Client export is unavailable"));
   const client = new Client();
