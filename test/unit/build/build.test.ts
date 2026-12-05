@@ -80,7 +80,7 @@ test('worker strips unused driver code, keeps ssh2 loadable and responds without
     env: { ...process.env, NODE_PATH: '' },
     timeout: 10_000
   })
-  assert.deepEqual(JSON.parse(answer), { ok: true, version: '1.5.3' })
+  assert.deepEqual(JSON.parse(answer), { ok: true, version: '1.5.4' })
 })
 
 test('worker options emit an independently loadable dynamic-import chunk', (t) => {
