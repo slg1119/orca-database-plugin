@@ -25,13 +25,44 @@ function copyProject(t: TestContext): string {
   return root
 }
 
+function filesUnder(directory: string): string[] {
+  return readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
+    const path = join(directory, entry.name)
+    return entry.isDirectory() ? filesUnder(path) : [path]
+  })
+}
+
 function runBuild(root: string, ...args: string[]): void {
   execFileSync(process.execPath, ['build.mjs', ...args], { cwd: root, encoding: 'utf8', timeout: 60_000 })
 }
 
-test('worker registers app.ping and responds without installed dependencies', (t) => {
+test('worker strips unused driver code, keeps ssh2 loadable and responds without installed dependencies', (t) => {
   const root = copyProject(t)
   runBuild(root)
+
+  const distFiles = filesUnder(join(root, 'dist'))
+  for (const file of distFiles) {
+    const output = readFileSync(file, 'utf8')
+    assert.ok(!output.includes('child_process'), `${file} must not contain child_process`)
+    assert.ok(!/new Function\s*\(/.test(output), `${file} must not contain new Function(`)
+    assert.ok(!output.includes('execFile'), `${file} must not contain execFile`)
+  }
+  writeFileSync(join(root, 'ssh-agent-entry.ts'), "export { Client } from 'ssh2'\n")
+  execFileSync(process.execPath, ['--input-type=module', '-e', `
+    import { build } from 'esbuild'
+    import { workerOptions } from './build.mjs'
+    await build({ ...workerOptions(${JSON.stringify(root)}), entryPoints: ['ssh-agent-entry.ts'], outdir: 'agent-dist' })
+  `], { cwd: pluginRoot, encoding: 'utf8', timeout: 60_000 })
+  const agentBundle = readFileSync(join(root, 'agent-dist/worker.mjs'), 'utf8')
+  assert.match(agentBundle, /Missing getIdentities\(\) implementation/, 'ssh2 agent module should be bundled')
+  const agentLoad = execFileSync(process.execPath, ['--input-type=module', '-e', `
+    import { Client } from './agent-dist/worker.mjs'
+    const client = new Client()
+    if (!(client instanceof Client)) throw new Error('ssh2 Client did not load')
+    console.log('loaded')
+  `], { cwd: root, encoding: 'utf8', timeout: 10_000 })
+  assert.equal(agentLoad.trim(), 'loaded')
+
   const standalone = temporaryDirectory(t)
   cpSync(join(root, 'dist'), join(standalone, 'dist'), { recursive: true })
   assert.equal(existsSync(join(standalone, 'node_modules')), false)
