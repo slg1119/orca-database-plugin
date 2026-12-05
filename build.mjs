@@ -10,9 +10,11 @@ const unsupported = (what) => `throw new Error(${JSON.stringify(`${what} is not 
 /**
  * Driver features DB Explorer never uses, replaced at build time so their code is not shipped:
  * Azure AD sign-in for SQL Server (and the browser launcher it pulls in), the Amazon RDS CA bundle
- * behind mysql2's deprecated `ssl: 'Amazon RDS'` profile, and MongoDB's mongocryptd spawner for
- * automatic client-side encryption. `whatwg-url` (with its Unicode tables) becomes Node's own
- * WHATWG `URL`, which is all mongodb-connection-string-url uses.
+ * behind mysql2's deprecated `ssl: 'Amazon RDS'` profile, Pageant and Cygwin subprocess helpers
+ * in ssh2 (DB Explorer uses the OpenSSH endpoint from `SSH_AUTH_SOCK`), and MongoDB's mongocryptd
+ * manager. The MongoDB caller and state machine remain because explicit ClientEncryption also uses it.
+ * `whatwg-url` (with its Unicode tables) becomes Node's own WHATWG `URL`, which is all
+ * mongodb-connection-string-url uses.
  */
 /** @type {Record<string, string>} */
 export const workerStubs = {
@@ -21,17 +23,77 @@ export const workerStubs = {
   '@azure/core-auth': 'export function isTokenCredential() { return false }',
   'aws-ssl-profiles': 'module.exports = { ca: [] }',
   'whatwg-url': 'module.exports = { URL: globalThis.URL, URLSearchParams: globalThis.URLSearchParams }',
+  'ssh2-agent-process-stub': `const fail = () => { throw new Error(${JSON.stringify('Pageant is not supported by DB Explorer; use an OpenSSH agent (SSH_AUTH_SOCK)')}) }
+const childProcess = { spawn: fail }
+module.exports = new Proxy(childProcess, { get(target, key, receiver) {
+  return key in target ? Reflect.get(target, key, receiver) : fail
+} })`,
   'mongocryptd_manager': `export class MongocryptdManager { constructor() { ${unsupported('MongoDB automatic encryption')} } }`
+}
+
+/** @param {string} file @param {string} packageName */
+function isFromPackage(file, packageName) {
+  const parts = file.split(sep)
+  const nodeModules = parts.lastIndexOf('node_modules')
+  return nodeModules >= 0 && parts[nodeModules + 1] === packageName
 }
 
 /** @type {import('esbuild').Plugin} */
 const stubUnusedDriverFeatures = {
   name: 'stub-unused-driver-features',
   setup(build) {
+    let ssh2EntryRequested = false
+    let ssh2AgentPatched = false
+    let ssh2CompatProbePatched = false
+
     build.onResolve({ filter: /^(@azure\/identity|@azure\/core-auth|aws-ssl-profiles|whatwg-url)$/ }, args => ({ path: args.path, namespace: 'dbx-stub' }))
+    build.onResolve({ filter: /^ssh2$/ }, () => {
+      ssh2EntryRequested = true
+      return undefined
+    })
+    build.onResolve({ filter: /^child_process$/ }, args =>
+      isFromPackage(args.importer, 'ssh2') ? { path: 'ssh2-agent-process-stub', namespace: 'dbx-stub' } : undefined)
     build.onResolve({ filter: /\/mongocryptd_manager(\.js)?$/ }, args =>
-      args.importer.includes(`${sep}mongodb${sep}`) ? { path: 'mongocryptd_manager', namespace: 'dbx-stub' } : undefined)
+      isFromPackage(args.importer, 'mongodb') ? { path: 'mongocryptd_manager', namespace: 'dbx-stub' } : undefined)
     build.onLoad({ filter: /.*/, namespace: 'dbx-stub' }, args => ({ contents: workerStubs[args.path], loader: 'js' }))
+
+    build.onLoad({ filter: /agent\.js$/ }, args => {
+      if (!isFromPackage(args.path, 'ssh2')) return undefined
+      const childProcessImport = "const { execFile, spawn } = require('child_process');"
+      const cygwinStart = 'const CygwinAgent = (() => {'
+      const cygwinEnd = '\n})();'
+      let contents = readFileSync(args.path, 'utf8')
+      if (!contents.includes(childProcessImport) || !contents.includes(cygwinStart)) {
+        throw new Error(`Expected ssh2 agent Pageant/Cygwin helpers in ${args.path}`)
+      }
+      contents = contents.replace(childProcessImport, "const { spawn } = require('child_process');")
+      const start = contents.indexOf(cygwinStart)
+      const end = start < 0 ? -1 : contents.indexOf(cygwinEnd, start)
+      if (start < 0 || end < 0) throw new Error(`Expected ssh2 Cygwin agent block in ${args.path}`)
+      const replacementEnd = end + cygwinEnd.length
+      contents = `${contents.slice(0, start)}const CygwinAgent = OpenSSHAgent;${contents.slice(replacementEnd)}`
+      ssh2AgentPatched = true
+      return { contents, loader: 'js' }
+    })
+
+    build.onLoad({ filter: /node-fs-compat\.js$/ }, args => {
+      if (!isFromPackage(args.path, 'ssh2')) return undefined
+      const contents = readFileSync(args.path, 'utf8')
+      const probes = [...contents.matchAll(/new Function\((['"])return 2n \*\* 32n\1\)\(\)/g)]
+      if (probes.length !== 1) {
+        throw new Error(`Expected exactly one ssh2 BigInt feature probe in ${args.path}; found ${probes.length}`)
+      }
+      ssh2CompatProbePatched = true
+      return { contents: contents.replace(probes[0][0], '2n ** 32n'), loader: 'js' }
+    })
+
+    build.onEnd(() => {
+      if (!ssh2EntryRequested) return undefined
+      const errors = []
+      if (!ssh2AgentPatched) errors.push({ text: 'Expected ssh2/lib/agent.js subprocess helpers to be patched' })
+      if (!ssh2CompatProbePatched) errors.push({ text: 'Expected ssh2/lib/protocol/node-fs-compat.js BigInt feature probe to be patched' })
+      return errors.length > 0 ? { errors } : undefined
+    })
   }
 }
 
